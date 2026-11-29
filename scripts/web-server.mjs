@@ -679,6 +679,54 @@ const insertAudioGaps = async ({
   return output;
 };
 
+/**
+ * 逐行音频拼接：每行已单独合成，边界就是真实句子边界，只需在行间插静音。
+ *
+ * 旧的 insertAudioGaps 用 atrim 按字符比例去切一整段合成音频，而真实语速与
+ * 字符数并不成正比，句子会被拦腰截断、误差逐行累积。逐行拼接从根上消掉
+ * 这个漂移：时间轴用的每行时长，就是这里拼进去的那段音频的长度。
+ */
+const joinLineAudio = async ({ inputs, gaps, output, run, remotionCli }) => {
+  const filters = [];
+  const concatInputs = [];
+  inputs.forEach((_input, index) => {
+    const audioLabel = `a${index}`;
+    filters.push(
+      `[${index}:a]aresample=24000,aformat=channel_layouts=mono[${audioLabel}]`,
+    );
+    concatInputs.push(`[${audioLabel}]`);
+    const silence = Number(gaps[index]) || 0;
+    if (index < inputs.length - 1 && silence > 0) {
+      const silenceLabel = `s${index}`;
+      filters.push(
+        `anullsrc=r=24000:cl=mono:d=${silence}[${silenceLabel}]`,
+      );
+      concatInputs.push(`[${silenceLabel}]`);
+    }
+  });
+  const filterComplex =
+    `${filters.join(";")};` +
+    `${concatInputs.join("")}concat=n=${concatInputs.length}:v=0:a=1[out]`;
+  await run(process.execPath, [
+    remotionCli,
+    "ffmpeg",
+    "-y",
+    ...inputs.flatMap((input) => ["-i", input]),
+    "-filter_complex",
+    filterComplex,
+    "-map",
+    "[out]",
+    "-ar",
+    "24000",
+    "-ac",
+    "1",
+    "-c:a",
+    "pcm_s16le",
+    output,
+  ]);
+  return output;
+};
+
 const muxAudioIntoVideo = async ({ videoInput, audioInput, output, muxDuration }) => {
   await run(process.execPath, [
     remotionCli,
@@ -970,6 +1018,20 @@ const server = http.createServer(async (req, res) => {
           body.unit,
           body.labelOffsets,
         ),
+        // 4 分运镜的编辑视图画的是「整张全图」，上面的 `labels` 是按推近取景
+        // 排的，直接画会跑到画面外。这里按开场全图投影重新落位一份，让四分区
+        // 预览也能看到每个排名府的 NO. / 府名 / 数值（成片读数仍用 `labels`）。
+        countryLabels:
+          quad && quad.cameraMode === "quad"
+            ? rankingLabelsPayload(
+                introViewport,
+                body.rankings,
+                body.unit,
+                body.labelOffsets,
+              )
+            : undefined,
+        // 全图下府很小，读数整体缩小这个倍数，避免十来个标签糊成一团。
+        countryLabelScale: 0.6,
         labelOffsets: labelPlacementModule
           ? labelPlacementModule.normalizeLabelOffsetMap(body.labelOffsets)
           : {},
@@ -997,8 +1059,83 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && pathname === "/api/generate") {
     try {
       const body = await readBody(req);
+      // 旁白文案必须与视频的「倒数揭晓」顺序一致：服务端按位置把文案行贴到
+      // 降序 items 上，而网页表格是升序，手写 / 粘贴的升序文案会让语音名次
+      // 与画面府名整体镜像错位（念「第 1 名 Bangkok」时点亮的是最后一名）。
+      // 在 TTS 合成前按府名 / 名次把名次行重排成倒数顺序；识别不出来时
+      // 保持原文案不动，绝不猜。
+      const opening = String(body.opening || "").trim();
+      // 结束语：可留空。留空时整条链路（items / 静音 / 时间轴 / 时长）与
+      // 没有这个功能之前完全一致，成片逐帧不变。
+      const closing = String(body.closing || "").trim();
+      const ranked = (Array.isArray(body.rankings) ? body.rankings : [])
+        .slice()
+        .sort((a, b) => Number(b.rank) - Number(a.rank));
+      const scriptOrder = narrationModule
+        ? narrationModule.reorderScriptLines(body.script, ranked, opening, closing)
+        : null;
+      if (scriptOrder?.text) body.script = scriptOrder.text;
       const ttsRequest = normalizeTtsRequest(body);
       if (!ttsRequest.text) throw new Error("TTS text cannot be empty");
+
+      // 每行要念的文本必须在合成之前就定下来：旧逻辑把整段 TTS 音频按「字符数
+      // 比例」切给每一行，而真实语速并不与字符数成正比（开场白实测念了 16.6s，
+      // 按字符只分到 13.44s），于是句子被拦腰截断、误差逐行累积，画面点亮的府
+      // 与语音念的府越来越错位。现在逐行合成，用每行音频的真实时长驱动时间轴。
+      // 脚本文案与排名表逐行对齐，行序就是视频的倒数揭晓顺序。
+      const scriptLines = narrationModule
+        ? narrationModule.alignScriptLines(
+            body.script,
+            (opening ? 1 : 0) + ranked.length + (closing ? 1 : 0),
+          )
+        : null;
+      const lineAt = (index) => (scriptLines ? scriptLines[index] : undefined);
+      const lineOffset = opening ? 1 : 0;
+      // One item is one gap-delimited block of audio. A ranking item carries the
+      // two `parts` it is spoken in, and each part becomes its own timeline
+      // segment below, so the map can light the province as its name is voiced
+      // instead of waiting for the whole line to be read out.
+      const items = [
+        ...(opening ? [{ type: "opening", text: lineAt(0) || opening }] : []),
+        ...ranked.map((ranking, index) => {
+          const narration = narrationModule
+            ? narrationModule.buildRankingNarration(
+                ranking,
+                lineAt(lineOffset + index),
+              )
+            : null;
+          const parts = narration?.parts ?? [
+            { part: "rank", text: `Rank ${ranking.rank}: ` },
+            {
+              part: "name",
+              text: `${ranking.provinceTh || ranking.provinceEn} (${ranking.provinceEn}), ${Number(ranking.value).toLocaleString()}`,
+            },
+          ];
+          return {
+            type: "ranking",
+            rank: ranking.rank,
+            provinceId: ranking.provinceId,
+            provinceEn: ranking.provinceEn,
+            provinceTh: ranking.provinceTh,
+            parts,
+            text: narration?.text ?? parts.map((part) => part.text).join(""),
+          };
+        }),
+        // 结束语排在最后一段，但它和最后一句排名之间不是普通停顿：那段静音是
+        // 「空一拍 + 片尾全部展示」，等完整榜单真的亮出来之后，结束语才开口。
+        ...(closing
+          ? [
+              {
+                type: "closing",
+                text: lineAt(lineOffset + ranked.length) || closing,
+              },
+            ]
+          : []),
+      ];
+      // 行内 rank / name 两段仍按字符比例切分该行的真实音频，误差被关在一行
+      // 之内，不再跨行累积。
+      const totalCharacters =
+        items.reduce((sum, item) => sum + item.text.length, 0) || 1;
       if (!Array.isArray(body.rankings) || !body.rankings.length)
         throw new Error("Request failed");
 
@@ -1078,74 +1215,62 @@ const server = http.createServer(async (req, res) => {
         output: wavPath,
       });
 
+      // 逐行合成：每一行单独请求 TTS，边界天然精确，时间轴直接用每行音频的
+      // 真实时长，不再用「字符数比例」猜。整段 wav 仍保留为下载用的纯人声版。
+      const lineWavPaths = items.map((_, index) =>
+        path.join(generatedDir, `${outputName}.line-${index}.wav`),
+      );
+      const lineTextPaths = items.map((_, index) =>
+        path.join(generatedDir, `${outputName}.line-${index}.txt`),
+      );
+      let lineDurations = null;
+      try {
+        const wholeTextLength = ttsRequest.text.length || 1;
+        for (let index = 0; index < items.length; index += 1) {
+          const line = items[index].text;
+          fs.writeFileSync(lineTextPaths[index], line, "utf8");
+          await engine.synthesize({
+            ...ttsRequest,
+            text: line,
+            // 逐行时段落数为 1；按该行字符占比缩放目标时长，让 edge / SAPI
+            // 这类按目标时长调语速的引擎维持与整段合成相同的语速。
+            targetSeconds:
+              ttsRequest.targetSeconds *
+              items.length *
+              (line.length / wholeTextLength),
+            language: unifiedRequest.language,
+            voice: unifiedRequest.voiceId,
+            model: unifiedRequest.modelId,
+            speed: unifiedRequest.controls.speed,
+            format: unifiedRequest.output.format,
+            parameters: unifiedRequest.parameters,
+            textPath: lineTextPaths[index],
+            output: lineWavPaths[index],
+          });
+        }
+        const measured = lineWavPaths.map(wavDuration);
+        if (measured.some((value) => !Number.isFinite(value) || value <= 0)) {
+          throw new Error("逐行音频时长无效");
+        }
+        lineDurations = measured;
+      } catch (error) {
+        // 引擎不支持 / 网络失败时退回旧的整段音频 + 字符比例切分，保证生成
+        // 流程不比改动前更容易失败；时间轴日志会记下实际采用的模式。
+        console.warn(
+          `[tts] 逐行合成失败，回退按字符比例切分整段音频：${error.message}`,
+        );
+        lineDurations = null;
+      }
+
       const sourceDuration = wavDuration(wavPath);
+      // 成片音轨的「人声总长」：逐行成功时是每行真实时长之和，否则是整段 wav。
+      const spokenDuration = lineDurations
+        ? lineDurations.reduce((sum, value) => sum + value, 0)
+        : Math.max(0, sourceDuration);
       const fps = Math.max(1, Number(body.fps) || 30);
       const gap = Math.max(0, Number(body.gap) || 0);
       const { width, height } = parseResolution(body.resolution);
-      const opening = String(body.opening || "").trim();
-      // 结束语：可留空。留空时整条链路（items / 静音 / 时间轴 / 时长）与
-      // 没有这个功能之前完全一致，成片逐帧不变。
-      const closing = String(body.closing || "").trim();
-      const ranked = body.rankings.slice().sort((a, b) => b.rank - a.rank);
-      // The script is the ground truth for the timeline: it is literally what the
-      // engine speaks. Reading its real lines (rather than re-deriving them from
-      // a template) is what keeps the highlight on the voice — the per-line audio
-      // slicing and the rank/name boundary are both measured in the spoken text.
-      // A script that no longer lines up with the ranking table (hand-edited, or
-      // missing/extra lines) is ignored and the generated lines are used instead.
-      const scriptLines = narrationModule
-        ? narrationModule.alignScriptLines(
-            body.script,
-            (opening ? 1 : 0) + ranked.length + (closing ? 1 : 0),
-          )
-        : null;
-      const lineAt = (index) => (scriptLines ? scriptLines[index] : undefined);
-      const lineOffset = opening ? 1 : 0;
-      // One item is one gap-delimited block of audio. A ranking item carries the
-      // two `parts` it is spoken in, and each part becomes its own timeline
-      // segment below, so the map can light the province as its name is voiced
-      // instead of waiting for the whole line to be read out.
-      const items = [
-        ...(opening ? [{ type: "opening", text: lineAt(0) || opening }] : []),
-        ...ranked.map((ranking, index) => {
-          const narration = narrationModule
-            ? narrationModule.buildRankingNarration(
-                ranking,
-                lineAt(lineOffset + index),
-              )
-            : null;
-          const parts = narration?.parts ?? [
-            { part: "rank", text: `Rank ${ranking.rank}: ` },
-            {
-              part: "name",
-              text: `${ranking.provinceTh || ranking.provinceEn} (${ranking.provinceEn}), ${Number(ranking.value).toLocaleString()}`,
-            },
-          ];
-          return {
-            type: "ranking",
-            rank: ranking.rank,
-            provinceId: ranking.provinceId,
-            provinceEn: ranking.provinceEn,
-            provinceTh: ranking.provinceTh,
-            parts,
-            text: narration?.text ?? parts.map((part) => part.text).join(""),
-          };
-        }),
-        // 结束语排在最后一段，但它和最后一句排名之间不是普通停顿：那段静音是
-        // 「空一拍 + 片尾全部展示」，等完整榜单真的亮出来之后，结束语才开口。
-        ...(closing
-          ? [
-              {
-                type: "closing",
-                text: lineAt(lineOffset + ranked.length) || closing,
-              },
-            ]
-          : []),
-      ];
-      const totalCharacters =
-        items.reduce((sum, item) => sum + item.text.length, 0) || 1;
-      const duration = sourceDuration;
-      const spokenDuration = Math.max(0, sourceDuration);
+      const duration = spokenDuration;
       // The readouts now show one at a time and only the closing beat presents
       // the complete ranking, so that final shot needs real reading time: it
       // used to get the inter-line gap (~1.5s) because earlier the numbers had
@@ -1182,7 +1307,10 @@ const server = http.createServer(async (req, res) => {
       let cursor = 0;
       const segments = [];
       items.forEach((item, index) => {
-        const spoken = (spokenDuration * item.text.length) / totalCharacters;
+        // 逐行合成时用该行音频的真实时长；回退时才退回按字符比例估算。
+        const spoken = lineDurations
+          ? lineDurations[index]
+          : (spokenDuration * item.text.length) / totalCharacters;
         const { parts, ...head } = item;
         const pieces = parts ?? [{ text: item.text }];
         const piecesCharacters =
@@ -1289,6 +1417,18 @@ const server = http.createServer(async (req, res) => {
         width,
         height,
         resolution: `${width}x${height}`,
+        // 旁白文案原本是升序、已在合成前重排为倒数揭晓顺序时记 true，
+        // 方便在时间轴文件里回查「语音名次与画面府名是否同序」。
+        scriptReordered: scriptOrder?.reordered === true,
+        // 语音时序来源：per-line = 每行音频真实时长（精确）；estimated = 整段
+        // 合成后按字符比例切分（回退，可能逐行累积偏差）。回查「念的和亮的是否
+        // 同序同时」时先看这里，再对照 segments 的 start / mapAnimationStart。
+        speechTiming: {
+          mode: lineDurations ? "per-line" : "estimated",
+          lineDurations: lineDurations
+            ? lineDurations.map((value) => +value.toFixed(3))
+            : null,
+        },
         ttsEngine: engineId,
         language: ttsRequest.language,
         voice: ttsRequest.voice,
@@ -1358,15 +1498,42 @@ const server = http.createServer(async (req, res) => {
 
       const gappedWavPath = path.join(generatedDir, `${outputName}.gapped.wav`);
 
-      await insertAudioGaps({
-        input: wavPath,
-        output: gappedWavPath,
-        duration,
-        gaps: gapAfterSeconds,
-        items,
-        run,
-        remotionCli,
-      });
+      if (lineDurations) {
+        await joinLineAudio({
+          inputs: lineWavPaths,
+          gaps: gapAfterSeconds,
+          output: gappedWavPath,
+          run,
+          remotionCli,
+        });
+      } else {
+        // 回退：整段音频按字符比例切分（改动前的行为），至少不会生成失败。
+        const audioSource = await insertAudioGaps({
+          input: wavPath,
+          output: gappedWavPath,
+          duration,
+          gaps: gapAfterSeconds,
+          items,
+          run,
+          remotionCli,
+        });
+        // 完全无静音时旧函数直接返回原文件；保证下游 mux 总能拿到音轨。
+        if (audioSource !== gappedWavPath) {
+          fs.copyFileSync(audioSource, gappedWavPath);
+        }
+      }
+      // 逐行合成的中间文件只在生成期间有用，成片音轨已拼好。
+      for (const temporary of [...lineWavPaths, ...lineTextPaths]) {
+        fs.rmSync(temporary, { force: true });
+      }
+      // 拼出来的音轨长度应与人声 + 行间静音完全一致；偏差过大说明音频与
+      // 时间轴脱节，记录下来便于排查「语音与亮起错位」。
+      const gappedDuration = wavDuration(gappedWavPath);
+      if (Math.abs(gappedDuration - totalDuration) > 0.15) {
+        console.warn(
+          `[tts] 音轨时长 ${gappedDuration.toFixed(3)}s 与时间轴 ${totalDuration.toFixed(3)}s 不一致`,
+        );
+      }
 
       const renderPropsPath = path.join(
         generatedDir,

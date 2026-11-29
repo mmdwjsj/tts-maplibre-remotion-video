@@ -92,7 +92,11 @@ test('请求里的 4 个框：补齐数量、丢弃非法值、收敛到比例�
   );
 });
 
-test('默认框按四个颜色区生成，位置与示意图一致（北在上、南在下）', () => {
+test('默认框按示意图 4 个黑框生成：范围贴合、不再整体偏大', () => {
+  // 参考图里 4 个黑框（1075×1920 截图）都是 9:15，底边被裁掉的南部框已补齐。
+  quad.REFERENCE_ZONE_RECTS.forEach((r) =>
+    close(wh(r), 0.6, '参考黑框 9:15', 1e-3),
+  );
   const intro = introViewport();
   const rects = quad.defaultZoneRects(intro, geo, RATIO);
   assert.equal(rects.length, 4);
@@ -101,6 +105,21 @@ test('默认框按四个颜色区生成，位置与示意图一致（北在上�
   assert.ok(north.y0 < south.y0, '北部框在南部框上方');
   assert.ok(northeast.x1 > north.x1, '东北部框在北部框右侧');
   assert.ok(south.y1 > central.y1, '南部框延伸得比中部更靠下');
+
+  // 旧实现按「颜色区外接框 + 4% 呼吸空间 + 按比例外扩」生成，实测高度
+  // 为 842/945/620/845，比示意图黑框大 30%～46%。新默认框直接以黑框为准，
+  // 按面积相等折算到 9:15，高度锁在下面这组值附近，防止再被撑大。
+  const heights = rects.map((r) => r.y1 - r.y0);
+  const referenceHeights = [627, 760, 451, 643];
+  const oldHeights = [842, 945, 620, 845];
+  heights.forEach((height, index) => {
+    const zone = quad.QUAD_ZONE_IDS[index];
+    assert.ok(
+      Math.abs(height - referenceHeights[index]) < 12,
+      `${zone} 高度贴近示意图黑框：${height.toFixed(0)} vs ${referenceHeights[index]}`,
+    );
+    assert.ok(height < oldHeights[index] * 0.85, `${zone} 明显小于旧默认框`);
+  });
 });
 
 test('分区视口 = 把虚线框放大到核心框并中心对齐（逐点像素等价）', () => {

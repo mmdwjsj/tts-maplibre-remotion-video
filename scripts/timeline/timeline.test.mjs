@@ -393,3 +393,52 @@ test('结束语留空：时间轴、时长、读数与旧版完全一致', () =>
     `总帧数 ${withoutClosing.totalFrames} 应约为 ${expectedFrames}`,
   );
 });
+
+/* -------------------------------------------------------------------------- *
+ * 逐行合成（per-line）：每行真实时长直接驱动时间轴，跨行不累积偏差。
+ * 用一组长短差异极大的真实时长模拟服务端写进 audioSegments 的结果 ——
+ * 开场白 16.6s、三行分别约 7 / 7.7 / 5.7s，正是旧「字符数比例」最容易
+ * 把句子拦腰截断、让语音与亮起错位的输入。
+ * -------------------------------------------------------------------------- */
+test('逐行真实时长：各行语音窗口不重叠，府名开口即点亮本行对应的府', () => {
+  const timeline = buildTimeline(
+    project({
+      audioSegments: [
+        {type: 'opening', duration: 16.6, gapAfter: 2},
+        {type: 'ranking', rank: 3, part: 'rank', duration: 1.2, gapAfter: 0},
+        {type: 'ranking', rank: 3, part: 'name', duration: 5.8, gapAfter: 2},
+        {type: 'ranking', rank: 2, part: 'rank', duration: 1.0, gapAfter: 0},
+        {type: 'ranking', rank: 2, part: 'name', duration: 6.7, gapAfter: 2},
+        {type: 'ranking', rank: 1, part: 'rank', duration: 1.1, gapAfter: 0},
+        {type: 'ranking', rank: 1, part: 'name', duration: 4.6, gapAfter: 0},
+      ],
+    }),
+  );
+
+  // 时间轴就是音频：每行 name 段的起点 = 该府点亮时刻。
+  const names = timeline.segments.filter((segment) => segment.part === 'name');
+  assert.equal(names.length, 3);
+  names.forEach((segment) => assert.equal(segment.revealAt, segment.start));
+
+  // 相邻段不重叠（边界按绝对秒取整，允许 1 帧误差），句子不会被拦腰截断。
+  timeline.segments.forEach((segment, index) => {
+    if (index === 0) return;
+    assert.ok(
+      segment.start >= timeline.segments[index - 1].end - 1,
+      `第 ${index} 段与上一段时间窗口重叠`,
+    );
+  });
+
+  // 每一行府名开口的那一帧，亮的正是这一行的府（倒数揭晓顺序）。
+  const expectedRanks = [3, 2, 1];
+  names.forEach((segment, index) => {
+    const revealed = findRevealedSegmentIndex(
+      timeline.segments,
+      segment.revealAt,
+    );
+    assert.equal(
+      timeline.segments[revealed]?.datum?.rank,
+      expectedRanks[index],
+    );
+  });
+});

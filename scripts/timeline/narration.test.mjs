@@ -11,6 +11,7 @@ import {
   alignScriptLines,
   buildRankingLine,
   buildRankingNarration,
+  reorderScriptLines,
   splitScriptLines,
   splitSpokenLine,
 } from '../../src/timeline/narration.ts';
@@ -111,4 +112,90 @@ test('buildRankingNarration：有真实行就用真实行，没有就用生成�
     assert.equal(parts.map((part) => part.text).join(''), text);
     parts.forEach((part) => assert.ok(part.text.length > 0));
   });
+});
+
+/* -------------------------------------------------------------------------- *
+ * 文案顺序：网页表格是升序，视频倒数揭晓；按位置硬贴会整体镜像错位
+ * （念「第 1 名 Bangkok」时画面点亮的是最后一名）。
+ * -------------------------------------------------------------------------- */
+
+const countdownRows = [
+  {rank: 1, provinceEn: 'Bangkok', provinceTh: 'กรุงเทพมหานคร', value: 1250},
+  {rank: 2, provinceEn: 'Chon Buri', provinceTh: 'ชลบุรี', value: 980},
+  {rank: 3, provinceEn: 'Chiang Mai', provinceTh: 'เชียงใหม่', value: 850},
+];
+const countdownLine = (r) =>
+  `อันดับ ${r.rank} ${r.provinceTh} (${r.provinceEn}) มีค่า ${r.value.toLocaleString()}`;
+const revealOrder = [...countdownRows].sort((a, b) => b.rank - a.rank);
+const OPENING = '开场白';
+const CLOSING = '结束语';
+const wrap = (middle) => [OPENING, ...middle, CLOSING].join('\n\n');
+
+test('升序文案重排为倒数揭晓顺序：开场白 / 结束语不动，每行与画面府名对应', () => {
+  const result = reorderScriptLines(
+    wrap(countdownRows.map(countdownLine)),
+    countdownRows,
+    OPENING,
+    CLOSING,
+  );
+  assert.equal(result?.reordered, true);
+  const lines = splitScriptLines(result.text);
+  assert.equal(lines.length, 5);
+  assert.equal(lines[0], OPENING);
+  assert.equal(lines[4], CLOSING);
+  lines.slice(1, 4).forEach((text, index) => {
+    const datum = revealOrder[index];
+    assert.equal(text, countdownLine(datum), `第 ${index + 1} 段对应 ${datum.provinceEn}`);
+    // 服务端会对这一行切分，府名段必须真的以该府泰文名开头。
+    assert.ok(splitSpokenLine(text, datum)[1].text.startsWith(datum.provinceTh));
+  });
+});
+
+test('已经是倒数顺序的文案一个字都不改', () => {
+  const text = wrap(revealOrder.map(countdownLine));
+  const result = reorderScriptLines(text, countdownRows, OPENING, CLOSING);
+  assert.equal(result?.reordered, false);
+  assert.equal(result.text, text);
+});
+
+test('打乱顺序也能按府名归位', () => {
+  const shuffled = wrap([
+    countdownLine(countdownRows[2]),
+    countdownLine(countdownRows[0]),
+    countdownLine(countdownRows[1]),
+  ]);
+  const result = reorderScriptLines(shuffled, countdownRows, OPENING, CLOSING);
+  assert.equal(result?.reordered, true);
+  assert.deepEqual(
+    splitScriptLines(result.text).slice(1, 4),
+    revealOrder.map(countdownLine),
+  );
+});
+
+test('行里没有府名时退回行内名次数字', () => {
+  const numbered = wrap([
+    'อันดับ 1 จังหวัด ก',
+    'อันดับ 2 จังหวัด ข',
+    'อันดับ 3 จังหวัด ค',
+  ]);
+  const result = reorderScriptLines(numbered, countdownRows, OPENING, CLOSING);
+  assert.equal(result?.reordered, true);
+  assert.deepEqual(splitScriptLines(result.text).slice(1, 4), [
+    'อันดับ 3 จังหวัด ค',
+    'อันดับ 2 จังหวัด ข',
+    'อันดับ 1 จังหวัด ก',
+  ]);
+});
+
+test('行数不符 / 有行认不出归属时不重排，原文案保持不动', () => {
+  const ascending = wrap(countdownRows.map(countdownLine));
+  assert.equal(reorderScriptLines(ascending, countdownRows, '', CLOSING), null, '多一段开场白');
+  assert.equal(reorderScriptLines(ascending, countdownRows, OPENING, ''), null, '缺结束语');
+  const unrecognizable = wrap([
+    countdownLine(countdownRows[0]),
+    '这一府的数据很亮眼',
+    countdownLine(countdownRows[2]),
+  ]);
+  assert.equal(reorderScriptLines(unrecognizable, countdownRows, OPENING, CLOSING), null);
+  assert.equal(reorderScriptLines('', countdownRows, OPENING, CLOSING), null);
 });

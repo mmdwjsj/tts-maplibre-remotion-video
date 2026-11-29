@@ -2548,14 +2548,39 @@
       // 排名读数：三行文字（NO. / 泰文府名 / 数值）画在府上，和服务端落位、
       // 字号、行距完全同源 —— 矩形来自 `placeLabel`，字号/基线来自
       // `labelStyle`，所以网页上看到的版面就是 MP4 里的版面。
+      // 4 分运镜的全图编辑视图里府很小，读数按服务端给的倍数缩小；字号、
+      // 行距基线、白描边一起缩，三行仍保持同一套版面。
+      const scaledLabelStyle = (style, factor, opts = {}) => {
+        if (!style) return style;
+        const scaleValue = (record) =>
+          Object.fromEntries(
+            Object.entries(record).map(([key, value]) => [
+              key,
+              +(Number(value) * factor).toFixed(2),
+            ]),
+          );
+        return {
+          ...style,
+          font: scaleValue(style.font),
+          baseline: scaleValue(style.baseline),
+          haloWidth: +(Number(style.haloWidth) * factor).toFixed(2),
+          // 全图编辑视图的读数只作静态展示：不带手动偏移、不接受拖拽。
+          static: opts.static === true,
+          ignoreOffset: opts.ignoreOffset === true,
+        };
+      };
+
       const labelSvg = (items, style) => {
         if (!Array.isArray(items) || !items.length || !style) return "";
         return items
           .map(({ provinceId, text, rect, offset }) => {
             const cx = (rect.x0 + rect.x1) / 2;
             // 手动微调：页面自己记的偏移优先（拖动时是它），服务端回传的偏移兜底。
+            // 全图编辑视图按自己的投影落位，忽略推近视图里拖出来的偏移。
             const id = String(provinceId ?? "").trim().toUpperCase();
-            const manual = labelOffsets[id] ?? offset ?? null;
+            const manual = style.ignoreOffset
+              ? null
+              : labelOffsets[id] ?? offset ?? null;
             const transform = manual
               ? ` transform="translate(${manual.dx} ${manual.dy})"`
               : "";
@@ -2565,7 +2590,9 @@
               { value: text.value, dy: style.baseline.value, size: style.font.value, spacing: 0 },
             ];
             return (
-              `<g class="rank-label" data-province="${escapeHtml(id)}"${transform}>` +
+              `<g class="rank-label" data-province="${escapeHtml(id)}"${
+                style.static ? ' pointer-events="none"' : ""
+              }${transform}>` +
               lines
                 .map(
                   (line) =>
@@ -2611,9 +2638,19 @@
       // 标题遮盖带已删除：渲染端不再有这条带，预览也不该画。
       map.innerHTML =
         shapes +
-        // 4 分运镜的编辑视图用整张全图，读数标签是按推近取景排的，放上来会
-        // 错位，所以这里不画；框编辑完切回「整体」即可照常看读数版面。
-        (quadOn ? "" : labelSvg(labels, labelStyle)) +
+        // 4 分运镜的编辑视图用整张全图：读数改用服务端按全图投影重新落位的
+        // `countryLabels`（缩到 countryLabelScale），静态展示、不可拖拽；
+        // 成片读数仍按推近取景的 `labels`，两者互不影响。
+        (quadOn
+          ? labelSvg(
+              payload.countryLabels,
+              scaledLabelStyle(
+                labelStyle,
+                Number(payload.countryLabelScale) || 0.6,
+                { static: true, ignoreOffset: true },
+              ),
+            )
+          : labelSvg(labels, labelStyle)) +
         // 安全区遮罩只在这里（网页预览）出现，且只有开关打开时才画。
         (safeAreaPreviewEnabled() && safeArea
           ? safeAreaOverlaySvg(safeArea, viewport.stage)
@@ -2707,13 +2744,17 @@
      * 完整音频文案 = 开场白 + 名次行 + 结束语，空段落自动丢掉。行数必须和
      * 服务端的期望一致（`(开场白?1:0) + 府数 + (结束语?1:0)`），否则服务端
      * 会判定文案对不上、回退到模板行 —— 结束语留空时这里就少一段。
+     *
+     * 名次行必须按「倒数揭晓」顺序（最后一名 → 第 1 名）：视频也是这个顺序，
+     * 若按表格的升序写，服务端按位置把文案贴到倒数揭晓的 items 上会整体
+     * 镜像错位 —— 念「第 1 名 Bangkok」时画面点亮的其实是最后一名。
      */
     const buildScript = () =>
       [
         $("#opening").value.trim(),
         ...data
           .slice()
-          .sort((a, b) => Number(a.rank) - Number(b.rank))
+          .sort((a, b) => Number(b.rank) - Number(a.rank))
           .map(narration),
         $("#closing").value.trim(),
       ]

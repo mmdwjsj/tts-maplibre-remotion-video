@@ -372,55 +372,87 @@ export const resizeZoneRect = (
  * 4 个默认虚线框：在每个颜色区的投影外接矩形外面套一个设定比例的框。
  * 这样默认位置就贴着示意图的四个区域，且宽长比例天然是 9:15。
  */
+/**
+ * 用户示意图（1075 × 1920 手机截图）里 4 个黑色「实现框」的像素坐标，
+ * 顺序与 QUAD_ZONE_IDS 一致。4 个框宽:长都是 9:15，彼此有重叠；南部框底边
+ * 被截图裁掉，按 9:15 补到 1922。REFERENCE_IMAGE.map 是图中四色泰国地图
+ * （整块陆地）的像素包围盒，用来把黑框换算到项目全图投影的坐标系。
+ *
+ * 之前按「每个颜色区所有府的外接框 + 4% 呼吸空间 + 按比例外扩」生成，实测
+ * 比这 4 个黑框大 30%～46%，所以默认框改为直接以示意图为准。
+ */
+export const REFERENCE_IMAGE = {
+  width: 1075,
+  height: 1920,
+  map: {x0: 22, y0: 40, x1: 1052, y1: 1918},
+};
+
+export const REFERENCE_ZONE_RECTS: ZoneRect[] = [
+  {x0: 70, y0: 16, x1: 523, y1: 771}, // 北部 · 橙
+  {x0: 479, y0: 234, x1: 1029, y1: 1150}, // 东北部 · 绿
+  {x0: 176, y0: 672, x1: 502, y1: 1216}, // 中部 · 红
+  {x0: 113, y0: 1147, x1: 578, y1: 1922}, // 南部 · 灰
+];
+
+/** 保持中心、按「面积相等」折算到设定比例：不会像外扩那样把框撑大。 */
+const equalAreaRatioRect = (
+  rect: ZoneRect,
+  ratio: ResolvedZoneRatio,
+): ZoneRect => {
+  if (!ratio) return rect;
+  const width = Math.max(rect.x1 - rect.x0, MIN_ZONE_SIZE);
+  const height = Math.max(rect.y1 - rect.y0, MIN_ZONE_SIZE);
+  const newHeight = Math.sqrt((width * height) / ratio.ratio);
+  const newWidth = newHeight * ratio.ratio;
+  const [cx, cy] = centerOf(rect);
+  return {
+    x0: cx - newWidth / 2,
+    y0: cy - newHeight / 2,
+    x1: cx + newWidth / 2,
+    y1: cy + newHeight / 2,
+  };
+};
+
 export const defaultZoneRects = (
   intro: FramingViewport,
   geojson: {features: Array<{properties?: {provinceId?: string}; geometry: unknown}>},
   ratio: ResolvedZoneRatio,
 ): ZoneRect[] => {
-  const projection = createProjection(intro);
-  const bounds = geoPath(projection).bounds;
-  const boxes = new Map<QuadZoneId, ZoneRect>();
+  const stage = intro.stage;
+  const bounds = geoPath(createProjection(intro)).bounds;
+  // 项目全图投影下整块泰国的像素包围盒（对应参考图的四色地图包围盒）。
+  let cx0 = Infinity;
+  let cy0 = Infinity;
+  let cx1 = -Infinity;
+  let cy1 = -Infinity;
   for (const feature of geojson.features ?? []) {
-    const zone = zoneOfProvince(feature.properties?.provinceId);
-    if (!zone) continue;
     const box = bounds(feature as never);
     if (!box || !Number.isFinite(box[0][0]) || !Number.isFinite(box[1][1])) continue;
-    const current: ZoneRect = {
-      x0: box[0][0],
-      y0: box[0][1],
-      x1: box[1][0],
-      y1: box[1][1],
-    };
-    const previous = boxes.get(zone);
-    boxes.set(
-      zone,
-      previous
-        ? {
-            x0: Math.min(previous.x0, current.x0),
-            y0: Math.min(previous.y0, current.y0),
-            x1: Math.max(previous.x1, current.x1),
-            y1: Math.max(previous.y1, current.y1),
-          }
-        : current,
-    );
+    cx0 = Math.min(cx0, box[0][0]);
+    cy0 = Math.min(cy0, box[0][1]);
+    cx1 = Math.max(cx1, box[1][0]);
+    cy1 = Math.max(cy1, box[1][1]);
   }
-  const stage = intro.stage;
-  const fallback: ZoneRect = {
-    x0: stage.width * 0.25,
-    y0: stage.height * 0.25,
-    x1: stage.width * 0.75,
-    y1: stage.height * 0.75,
-  };
-  return QUAD_ZONE_IDS.map((zone) => {
-    const box = boxes.get(zone) ?? fallback;
-    // 留 4% 呼吸空间，再按设定比例外扩成 9:15 的取景框。
-    const padded: ZoneRect = {
-      x0: box.x0 - (box.x1 - box.x0) * 0.02,
-      y0: box.y0 - (box.y1 - box.y0) * 0.02,
-      x1: box.x1 + (box.x1 - box.x0) * 0.02,
-      y1: box.y1 + (box.y1 - box.y0) * 0.02,
+  if (!Number.isFinite(cx0)) {
+    cx0 = stage.width * 0.1;
+    cy0 = stage.height * 0.1;
+    cx1 = stage.width * 0.9;
+    cy1 = stage.height * 0.9;
+  }
+  const map = REFERENCE_IMAGE.map;
+  const sx = (cx1 - cx0) / (map.x1 - map.x0);
+  const sy = (cy1 - cy0) / (map.y1 - map.y0);
+  return QUAD_ZONE_IDS.map((_zone, index) => {
+    const ref = REFERENCE_ZONE_RECTS[index];
+    const mapped: ZoneRect = {
+      x0: cx0 + (ref.x0 - map.x0) * sx,
+      y0: cy0 + (ref.y0 - map.y0) * sy,
+      x1: cx0 + (ref.x1 - map.x0) * sx,
+      y1: cy0 + (ref.y1 - map.y0) * sy,
     };
-    return clampZoneRect(applyRatioToRect(padded, ratio), stage);
+    // 截图与项目投影纵横比不同，映射后比例会偏离 9:15；按面积相等折回设定
+    // 比例，位置与覆盖范围仍与示意图黑框一致，且不额外放大。
+    return clampZoneRect(equalAreaRatioRect(mapped, ratio), stage);
   });
 };
 

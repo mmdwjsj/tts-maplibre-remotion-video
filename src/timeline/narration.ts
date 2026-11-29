@@ -102,6 +102,72 @@ export const alignScriptLines = (
 };
 
 /**
+ * Reorders the spoken ranking lines into the video's reveal order
+ * (last place → #1), before the TTS engine sees the script.
+ *
+ * The table is written in ascending rank order, so hand-written or pasted
+ * scripts are usually "อันดับ 1 … อันดับ 10 …". The video, however, reveals
+ * in descending order and the server pairs lines with items **by position**.
+ * An ascending script therefore mirrors the whole video: the voice says
+ * "อันดับ 1 Bangkok" while the map lights the #10 province.
+ *
+ * Each middle line is identified by the province name inside it (Thai first,
+ * then English, longest match wins), falling back to its first number
+ * ("อันดับ 5" / "Rank 5:"). Lines that cannot be matched unambiguously are
+ * left untouched — `null` means "do not reorder", never "guess".
+ */
+export const reorderScriptLines = (
+  script: unknown,
+  rankings: NarrationRanking[],
+  opening: string,
+  closing: string,
+): {text: string; reordered: boolean} | null => {
+  const lines = splitScriptLines(script);
+  const head = opening ? 1 : 0;
+  const tail = closing ? 1 : 0;
+  if (lines.length !== head + rankings.length + tail) return null;
+
+  const middle = lines.slice(head, lines.length - tail);
+  const pairs = middle.map((line) => {
+    const byName = rankings
+      .filter((ranking) => {
+        const th = String(ranking.provinceTh ?? "").trim();
+        const en = String(ranking.provinceEn ?? "").trim();
+        return (th.length > 1 && line.includes(th)) || (en.length > 1 && line.includes(en));
+      })
+      .sort(
+        (a, b) =>
+          String(b.provinceTh ?? b.provinceEn ?? "").length -
+          String(a.provinceTh ?? a.provinceEn ?? "").length,
+      )[0];
+    if (byName) return {line, rank: Number(byName.rank)};
+
+    const number = /\d+/.exec(line);
+    if (!number) return null;
+    const byRank = rankings.find(
+      (ranking) => String(ranking.rank) === number[0],
+    );
+    return byRank ? {line, rank: Number(byRank.rank)} : null;
+  });
+  if (pairs.some((pair) => pair === null)) return null;
+  const ranks = pairs.map((pair) => pair!.rank);
+  if (new Set(ranks).size !== rankings.length) return null;
+
+  const byRank = new Map(pairs.map((pair) => [pair!.rank, pair!.line]));
+  const revealOrder = [...rankings].sort(
+    (a, b) => Number(b.rank) - Number(a.rank),
+  );
+  const ordered = revealOrder.map((ranking) => byRank.get(Number(ranking.rank))!);
+  const reordered = ordered.some((line, index) => line !== middle[index]);
+  const text = [
+    ...lines.slice(0, head),
+    ...ordered,
+    ...(tail ? lines.slice(lines.length - tail) : []),
+  ].join("\n\n");
+  return {text, reordered};
+};
+
+/**
  * Builds one ranking item: the line as it will be spoken, plus the two pieces it
  * is spoken in. `spokenLine` is the real line from the script (see
  * `alignScriptLines`); when it is missing or cannot be split, the generated line
