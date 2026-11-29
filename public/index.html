@@ -800,6 +800,107 @@
       font-size: 8px;
     }
 
+    /* 4 分运镜：右侧窄列里的运镜类型 / 分区比例 / 分区框状态。 */
+    .quad-controls {
+      flex: 0 0 auto;
+      min-width: 0;
+      padding: 6px 7px;
+      border: 1px solid rgba(124, 165, 164, 0.35);
+      border-radius: 7px;
+      font-size: 9px;
+      color: #9dc2c0;
+    }
+
+    .quad-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 6px;
+    }
+
+    .quad-row label {
+      color: #cbe6e4;
+      font-size: 9px;
+      font-weight: 700;
+    }
+
+    .quad-row select,
+    .quad-row input {
+      width: 100%;
+      min-width: 0;
+      padding: 2px 4px;
+      font-size: 9px;
+    }
+
+    .quad-row input.invalid {
+      border-color: #e0661a;
+      color: #ffd9c2;
+    }
+
+    .quad-hint {
+      font-size: 8px;
+      line-height: 1.35;
+      color: #7ca5a4;
+    }
+
+    .quad-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .quad-actions button {
+      width: 100%;
+      padding: 2px 4px;
+      font-size: 8px;
+    }
+
+    /* 作者样式的 display 会盖过 UA 的 [hidden]，这里显式补上，
+       保证「整体」模式下分区比例 / 分区框操作不出现。 */
+    .quad-row[hidden],
+    .quad-actions[hidden] {
+      display: none;
+    }
+
+    /* 预览图上的 4 个分区虚线框（仅网页预览；成片不含框）。 */
+    .map rect.zone-rect {
+      fill: rgba(224, 102, 26, 0.06);
+      stroke: #ffffff;
+      stroke-width: 3;
+      stroke-dasharray: 14 10;
+      cursor: move;
+    }
+
+    .map .zone-group.selected rect.zone-rect {
+      fill: rgba(255, 214, 120, 0.14);
+      stroke: #ffd678;
+      stroke-width: 4;
+    }
+
+    .map rect.zone-handle {
+      fill: #ffffff;
+      stroke: #1f6e96;
+      stroke-width: 2;
+      cursor: nwse-resize;
+    }
+
+    .map rect.zone-handle[data-handle="n"],
+    .map rect.zone-handle[data-handle="s"] { cursor: ns-resize; }
+    .map rect.zone-handle[data-handle="e"],
+    .map rect.zone-handle[data-handle="w"] { cursor: ew-resize; }
+    .map rect.zone-handle[data-handle="ne"],
+    .map rect.zone-handle[data-handle="sw"] { cursor: nesw-resize; }
+
+    .map .zone-label {
+      fill: #ffffff;
+      stroke: rgba(6, 32, 48, 0.55);
+      stroke-width: 3;
+      paint-order: stroke;
+      font-size: 26px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+
     /* 第二排：地图取景 : 生成音频与视频 = 4 : 3。 */
     .card.row.actions {
       display: grid;
@@ -1155,6 +1256,28 @@
             <div class="core-margins-actions">
               <span id="coreMarginsState" class="core-margins-state">跟随平台默认</span>
               <button id="coreMarginsReset" type="button">重置为平台默认</button>
+            </div>
+          </div>
+
+          <!-- 4 分运镜：运镜类型（默认整体 = 改动前）、分区比例、分区框状态。 -->
+          <div class="quad-controls">
+            <div class="quad-row">
+              <label for="cameraMode">运镜类型</label>
+              <select id="cameraMode">
+                <option value="whole">整体（默认）</option>
+                <option value="quad">4分运镜</option>
+              </select>
+            </div>
+            <div class="quad-row" id="zoneRatioRow" hidden>
+              <label for="zoneRatio">分区比例（宽:长）</label>
+              <input id="zoneRatio" type="text" value="9:15" spellcheck="false" />
+              <div class="quad-hint" id="zoneRatioHint">
+                默认 9:15，近似适配手机屏幕
+              </div>
+            </div>
+            <div class="quad-actions" id="zoneActions" hidden>
+              <span id="zoneState" class="core-margins-state">4 个虚线框：默认位置</span>
+              <button id="zoneRectsReset" type="button">重置分区框</button>
             </div>
           </div>
 
@@ -2045,6 +2168,314 @@
       labelOffsetHintTimer = setTimeout(() => renderLabelOffsetState(), 2600);
     };
 
+    /* ------------------------------------------------------------------ *
+     * 4 分运镜：右侧控件 + 预览图上的 4 个虚线框
+     *
+     * - 「运镜类型」整体 = 改动前；4分运镜 = 逐个分区运镜。名字避开项目里
+     *   已有的「四分区」（那是平台 UI 安全区的四个压暗分区）。
+     * - 「分区比例」默认 9:15；0:0 / 负数 / 非数字等非法值解除比例锁定，
+     *   4 个框的长宽可以随意调整。
+     * - 框有 8 个操作点（4 角 + 4 边中点），点框内部可整体拖动。坐标与
+     *   预览 SVG 的 viewBox（开场全图投影，1080×1920）一致，随生成请求
+     *   进 render props，所以预览里拖好的框就是成片运镜用的框。
+     * ------------------------------------------------------------------ */
+
+    const QUAD_ZONE_IDS = ["north", "northeast", "central", "south"];
+    const QUAD_ZONE_LABELS = {
+      north: "北部",
+      northeast: "东北部",
+      central: "中部",
+      south: "南部",
+    };
+    const ZONE_STAGE = {width: 1080, height: 1920};
+    const MIN_ZONE_SIZE = 40;
+    const ZONE_RECTS_KEY = "thailand-ranking.quad-zone-rects.v1";
+    const ZONE_RATIO_KEY = "thailand-ranking.quad-zone-ratio.v1";
+    const ZONE_MODE_KEY = "thailand-ranking.quad-camera-mode.v1";
+
+    /** null = 用服务端按颜色区算出的默认框；数组 = 用户手动调过。 */
+    let zoneRects = null;
+    let selectedZone = -1;
+
+    const parseZoneRatio = (raw) => {
+      const match = /^([+-]?\d*\.?\d+)\s*[:：]\s*([+-]?\d*\.?\d+)$/.exec(
+        String(raw ?? "").trim(),
+      );
+      if (!match) return null;
+      const w = Number(match[1]);
+      const h = Number(match[2]);
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+        return null;
+      }
+      return w / h;
+    };
+
+    const zoneRatio = () => parseZoneRatio($("#zoneRatio").value);
+    const zoneClamp = (v, min, max) => Math.min(Math.max(v, min), max);
+    const zoneCenter = (r) => ({x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2});
+
+    /** 保持中心不变，把框收敛到设定比例（宁可略放大，不丢覆盖范围）。 */
+    const applyRatioToRect = (rect, ratio) => {
+      if (!ratio) return rect;
+      const w = Math.max(rect.x1 - rect.x0, MIN_ZONE_SIZE);
+      const h = Math.max(rect.y1 - rect.y0, MIN_ZONE_SIZE);
+      const nw = Math.max(w, h * ratio);
+      const nh = nw / ratio;
+      const c = zoneCenter(rect);
+      return {x0: c.x - nw / 2, y0: c.y - nh / 2, x1: c.x + nw / 2, y1: c.y + nh / 2};
+    };
+
+    const clampZoneRect = (rect) => {
+      let w = Math.max(rect.x1 - rect.x0, MIN_ZONE_SIZE);
+      let h = Math.max(rect.y1 - rect.y0, MIN_ZONE_SIZE);
+      const k = Math.min(1, ZONE_STAGE.width / w, ZONE_STAGE.height / h);
+      w *= k;
+      h *= k;
+      const c = zoneCenter(rect);
+      const x0 = zoneClamp(c.x - w / 2, 0, Math.max(0, ZONE_STAGE.width - w));
+      const y0 = zoneClamp(c.y - h / 2, 0, Math.max(0, ZONE_STAGE.height - h));
+      return {x0, y0, x1: x0 + w, y1: y0 + h};
+    };
+
+    /** 与 src/framing/quadCamera.ts 的 resizeZoneRect 等价（浏览器不能 import TS）。 */
+    const resizeZoneRect = (start, handle, dx, dy, ratio) => {
+      if (handle === "move") {
+        return clampZoneRect({
+          x0: start.x0 + dx, y0: start.y0 + dy,
+          x1: start.x1 + dx, y1: start.y1 + dy,
+        });
+      }
+      const isCorner = handle.length === 2;
+      const west = handle.includes("w");
+      const east = handle.includes("e");
+      const north = handle.includes("n");
+      const south = handle.includes("s");
+      const c = zoneCenter(start);
+      const anchorX = west ? start.x1 : east ? start.x0 : c.x;
+      const anchorY = north ? start.y1 : south ? start.y0 : c.y;
+      const signX = west ? -1 : east ? 1 : 0;
+      const signY = north ? -1 : south ? 1 : 0;
+      let w = Math.max(start.x1 - start.x0, MIN_ZONE_SIZE);
+      let h = Math.max(start.y1 - start.y0, MIN_ZONE_SIZE);
+      const px = (west ? start.x0 : east ? start.x1 : c.x) + dx;
+      const py = (north ? start.y0 : south ? start.y1 : c.y) + dy;
+      const pulledW = Math.abs(px - anchorX);
+      const pulledH = Math.abs(py - anchorY);
+      if (ratio) {
+        const nw = isCorner
+          ? Math.max(pulledW, pulledH * ratio, MIN_ZONE_SIZE)
+          : east || west
+            ? Math.max(pulledW, MIN_ZONE_SIZE)
+            : Math.max(w, pulledH * ratio);
+        w = nw;
+        h = nw / ratio;
+      } else if (isCorner) {
+        w = Math.max(pulledW, MIN_ZONE_SIZE);
+        h = Math.max(pulledH, MIN_ZONE_SIZE);
+      } else if (east || west) {
+        w = Math.max(pulledW, MIN_ZONE_SIZE);
+      } else {
+        h = Math.max(pulledH, MIN_ZONE_SIZE);
+      }
+      if (isCorner) {
+        return clampZoneRect({
+          x0: anchorX + Math.min(0, signX * w),
+          y0: anchorY + Math.min(0, signY * h),
+          x1: anchorX + Math.max(0, signX * w),
+          y1: anchorY + Math.max(0, signY * h),
+        });
+      }
+      if (east || west) {
+        return clampZoneRect({
+          x0: anchorX + Math.min(0, signX * w),
+          y0: c.y - h / 2,
+          x1: anchorX + Math.max(0, signX * w),
+          y1: c.y + h / 2,
+        });
+      }
+      return clampZoneRect({
+        x0: c.x - w / 2,
+        y0: anchorY + Math.min(0, signY * h),
+        x1: c.x + w / 2,
+        y1: anchorY + Math.max(0, signY * h),
+      });
+    };
+
+    const readStored = (key, fallback) => {
+      try {
+        const value = localStorage.getItem(key);
+        return value === null ? fallback : value;
+      } catch {
+        return fallback;
+      }
+    };
+    const writeStored = (key, value) => {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        /* 隐私模式写不进去：本次会话仍生效 */
+      }
+    };
+    const sanitizeStoredRects = (raw) => {
+      if (!Array.isArray(raw) || raw.length !== 4) return null;
+      const out = raw.map((r) => {
+        if (!r) return null;
+        const [x0, y0, x1, y1] = [r.x0, r.y0, r.x1, r.y1].map(Number);
+        if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+        return {x0, y0, x1, y1};
+      });
+      return out.some((r) => !r || r.x1 <= r.x0 || r.y1 <= r.y0) ? null : out;
+    };
+
+    try {
+      const savedMode = readStored(ZONE_MODE_KEY, "whole");
+      $("#cameraMode").value = savedMode === "quad" ? "quad" : "whole";
+      $("#zoneRatio").value = readStored(ZONE_RATIO_KEY, "9:15");
+      zoneRects = sanitizeStoredRects(
+        JSON.parse(readStored(ZONE_RECTS_KEY, "null")),
+      );
+    } catch {
+      zoneRects = null;
+    }
+
+    const cameraModeValue = () =>
+      $("#cameraMode").value === "quad" ? "quad" : "whole";
+
+    const syncQuadControls = () => {
+      const quadOn = cameraModeValue() === "quad";
+      $("#zoneRatioRow").hidden = !quadOn;
+      $("#zoneActions").hidden = !quadOn;
+      const ratio = zoneRatio();
+      $("#zoneRatio").classList.toggle("invalid", !ratio);
+      $("#zoneRatioHint").textContent = ratio
+        ? `比例 ${$("#zoneRatio").value.trim()} 已锁定：调整框时宽长比保持不变`
+        : "比例非法：已解除锁定，框的长宽可自由调整";
+      const state = $("#zoneState");
+      if (state) {
+        state.textContent = zoneRects
+          ? "4 个虚线框：已手动调整（点框选中，拖 8 个操作点改大小）"
+          : "4 个虚线框：默认位置（可拖动 / 调整）";
+      }
+    };
+
+    /** 预览与生成请求共用的一组 4 分运镜参数。 */
+    const quadState = () => ({
+      cameraMode: cameraModeValue(),
+      zoneRatio: $("#zoneRatio").value.trim() || "9:15",
+      zoneRects: zoneRects ?? undefined,
+    });
+
+    const ZONE_HANDLES = [
+      {key: "nw", x: 0, y: 0}, {key: "n", x: 0.5, y: 0},
+      {key: "ne", x: 1, y: 0}, {key: "e", x: 1, y: 0.5},
+      {key: "se", x: 1, y: 1}, {key: "s", x: 0.5, y: 1},
+      {key: "sw", x: 0, y: 1}, {key: "w", x: 0, y: 0.5},
+    ];
+    const ZONE_HANDLE_SIZE = 16;
+
+    /** 4 个虚线框 + 选中框的 8 个操作点（仅网页预览，成片不含）。 */
+    const zoneLayerInnerSvg = () => {
+      if (!zoneRects || zoneRects.length !== 4) return "";
+      return zoneRects
+        .map((r, i) => {
+          const w = r.x1 - r.x0;
+          const h = r.y1 - r.y0;
+          const on = i === selectedZone;
+          const handles = on
+            ? ZONE_HANDLES.map(({key, x, y}) => {
+                const hx = r.x0 + w * x;
+                const hy = r.y0 + h * y;
+                return (
+                  `<rect class="zone-handle" data-zone="${i}" data-handle="${key}" ` +
+                  `x="${hx - ZONE_HANDLE_SIZE / 2}" y="${hy - ZONE_HANDLE_SIZE / 2}" ` +
+                  `width="${ZONE_HANDLE_SIZE}" height="${ZONE_HANDLE_SIZE}" rx="3"></rect>`
+                );
+              }).join("")
+            : "";
+          return (
+            `<g class="zone-group${on ? " selected" : ""}" data-zone="${i}">` +
+            `<rect class="zone-rect" data-zone="${i}" data-handle="move" ` +
+            `x="${r.x0}" y="${r.y0}" width="${w}" height="${h}"></rect>` +
+            `<text class="zone-label" x="${r.x0 + 10}" y="${r.y0 + 34}">` +
+            `${QUAD_ZONE_LABELS[QUAD_ZONE_IDS[i]]}</text>` +
+            handles +
+            `</g>`
+          );
+        })
+        .join("");
+    };
+
+    const zoneLayerSvg = () => `<g id="zoneLayer">${zoneLayerInnerSvg()}</g>`;
+
+    /** 拖框：pointer 事件直接改 SVG（不等服务端往返），松手才落库 + 重算。 */
+    const setupZoneDrag = () => {
+      const map = $("#previewMap");
+      if (!map) return;
+      let drag = null;
+      const toStage = (event) => {
+        const ctm = map.getScreenCTM();
+        if (!ctm) return {x: event.clientX, y: event.clientY};
+        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+          ctm.inverse(),
+        );
+        return {x: point.x, y: point.y};
+      };
+      const redraw = () => {
+        const layer = map.querySelector("#zoneLayer");
+        if (layer) layer.innerHTML = zoneLayerInnerSvg();
+      };
+      map.addEventListener("pointerdown", (event) => {
+        if (cameraModeValue() !== "quad" || !zoneRects || event.button !== 0) {
+          return;
+        }
+        const zone = Number(event.target.dataset?.zone);
+        if (!Number.isFinite(zone) || !zoneRects[zone]) return;
+        selectedZone = zone;
+        drag = {
+          zone,
+          handle: event.target.dataset?.handle || "move",
+          start: {...zoneRects[zone]},
+          from: toStage(event),
+          moved: false,
+        };
+        redraw();
+        try {
+          map.setPointerCapture(event.pointerId);
+        } catch {
+          /* 老浏览器没有指针捕获：靠 pointerup 兜底 */
+        }
+        event.preventDefault();
+      });
+      map.addEventListener("pointermove", (event) => {
+        if (!drag) return;
+        const now = toStage(event);
+        const dx = now.x - drag.from.x;
+        const dy = now.y - drag.from.y;
+        if (Math.hypot(dx, dy) > 1) drag.moved = true;
+        zoneRects[drag.zone] = resizeZoneRect(
+          drag.start,
+          drag.handle,
+          dx,
+          dy,
+          zoneRatio(),
+        );
+        redraw();
+        event.preventDefault();
+      });
+      const finish = () => {
+        if (!drag) return;
+        const moved = drag.moved;
+        drag = null;
+        if (moved) {
+          writeStored(ZONE_RECTS_KEY, JSON.stringify(zoneRects));
+          syncQuadControls();
+          scheduleFramingPreview();
+        }
+      };
+      map.addEventListener("pointerup", finish);
+      map.addEventListener("pointercancel", finish);
+    };
+
     const drawFramingPreview = (payload) => {
       const {
         viewport,
@@ -2057,6 +2488,23 @@
         labels,
         labelStyle,
       } = payload;
+
+      // 4 分运镜：预览底图换成开场「整张泰国全图」的投影，4 个虚线框就画在
+      // 这套坐标里。本地没手动调过框时，用服务端按颜色区算出的默认框初始化。
+      const quadOn = cameraModeValue() === "quad";
+      const quadPayload = payload.quad;
+      if (
+        !zoneRects &&
+        quadPayload &&
+        Array.isArray(quadPayload.zoneRects) &&
+        quadPayload.zoneRects.length === 4
+      ) {
+        zoneRects = quadPayload.zoneRects.map((r) => ({...r}));
+      }
+      const drawnPaths =
+        quadOn && Array.isArray(payload.countryPaths)
+          ? payload.countryPaths
+          : paths;
 
       // 拖拽上限与校验规则全部来自服务端同一份标尺：网页、审计、MP4 判定一致。
       if (labelStyle && Number.isFinite(Number(labelStyle.maxOffset))) {
@@ -2085,7 +2533,7 @@
       // 只要在排名表里就按名次着色，和成片口径一致：取景框内外都不改变填充
       // 与描边。白色只代表「未上榜」，出框与否不在这里做视觉区分（要看覆盖
       // 情况有右侧参数表的「覆盖排名区域」和「画面外区域」两行）。
-      const shapes = paths
+      const shapes = drawnPaths
         .map(({ id, d }) => {
           const rank = rankById.get(String(id).trim().toUpperCase());
           if (Number.isFinite(rank)) {
@@ -2163,12 +2611,15 @@
       // 标题遮盖带已删除：渲染端不再有这条带，预览也不该画。
       map.innerHTML =
         shapes +
-        labelSvg(labels, labelStyle) +
+        // 4 分运镜的编辑视图用整张全图，读数标签是按推近取景排的，放上来会
+        // 错位，所以这里不画；框编辑完切回「整体」即可照常看读数版面。
+        (quadOn ? "" : labelSvg(labels, labelStyle)) +
         // 安全区遮罩只在这里（网页预览）出现，且只有开关打开时才画。
         (safeAreaPreviewEnabled() && safeArea
           ? safeAreaOverlaySvg(safeArea, viewport.stage)
           : "") +
-        coreFrame;
+        coreFrame +
+        (quadOn && zoneRects ? zoneLayerSvg() : "");
 
       // 未手动接管时，把服务端当前生效的四边回填到右侧输入框。
       syncCoreMarginsFromSafeArea(safeArea);
@@ -2196,6 +2647,15 @@
         platformNote;
       $("#framingInfo").innerHTML = renderFramingInfo(viewport, introViewport);
       renderSafeAreaInfo(safeArea, labelAudit);
+      if (quadOn) {
+        const ratioText = $("#zoneRatio").value.trim() || "9:15";
+        $("#previewNote").textContent =
+          `4分运镜 · 预览为整张泰国全图（框编辑视图）：4 个虚线框 = 4 个分区取景范围，` +
+          `选中后可整体拖动，或拖 4 角 / 4 边中点共 8 个操作点改大小；` +
+          `分区比例 ${ratioText}${zoneRatio() ? " 已锁定（等比）" : " 非法，长宽自由调整"}。` +
+          `成片：开头全图 → 解说到某府就到它所在分区（同区不动、只换高亮颜色）→ 片尾回全图。`;
+      }
+      syncQuadControls();
     };
 
     async function refreshFramingPreview() {
@@ -2212,6 +2672,8 @@
             // （核心框四条边），手动接管时才带上，预览与成片取值完全相同。
             ...safeAreaState(),
             coreMargins: coreMarginsState(),
+            // 4 分运镜：运镜类型、分区比例、4 个虚线框（与成片同一份）。
+            ...quadState(),
             // 预览图里拖出来的读数偏移：审计按这份实际版面检查重叠。
             labelOffsets,
           }),
@@ -3014,6 +3476,39 @@
 
     setupLabelDrag();
 
+    /* 4 分运镜：控件联动 + 预览图上的框拖拽。 */
+    syncQuadControls();
+    setupZoneDrag();
+    $("#cameraMode").addEventListener("change", () => {
+      writeStored(ZONE_MODE_KEY, cameraModeValue());
+      syncQuadControls();
+      scheduleFramingPreview();
+    });
+    $("#zoneRatio").addEventListener("input", () => {
+      writeStored(ZONE_RATIO_KEY, $("#zoneRatio").value);
+      const ratio = zoneRatio();
+      // 比例变化时把已有 4 个框收敛到新比例；非法比例保持原样（自由模式）。
+      if (zoneRects) {
+        zoneRects = zoneRects.map((r) =>
+          clampZoneRect(applyRatioToRect(r, ratio)),
+        );
+        writeStored(ZONE_RECTS_KEY, JSON.stringify(zoneRects));
+      }
+      syncQuadControls();
+      scheduleFramingPreview();
+    });
+    $("#zoneRectsReset").addEventListener("click", () => {
+      zoneRects = null;
+      selectedZone = -1;
+      try {
+        localStorage.removeItem(ZONE_RECTS_KEY);
+      } catch {
+        /* 隐私模式：内存里已清空，本次生成照常生效 */
+      }
+      syncQuadControls();
+      scheduleFramingPreview();
+    });
+
     $("#resetLabelOffsets").addEventListener("click", () => {
       if (!Object.keys(labelOffsets).length) return;
       labelOffsets = {};
@@ -3169,6 +3664,8 @@
           ...safeAreaState(),
           // 与预览请求完全相同的一组核心框四边，MP4 用同一个矩形构图。
           coreMargins: coreMarginsState(),
+          // 4 分运镜：与预览请求完全相同的一组运镜类型 / 比例 / 4 个框。
+          ...quadState(),
           // 预览图里手动拖过的读数位移，成片按同一份偏移渲染。
           labelOffsets,
           rankings: data,

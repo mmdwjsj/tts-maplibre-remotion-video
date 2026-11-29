@@ -83,6 +83,23 @@ export type ProjectData = {
    */
   labelOffsets?: Record<string, {dx: number; dy: number}>;
   /**
+   * 4 分运镜：预览图里 4 个虚线框的像素矩形（坐标系 = 开场全图取景的
+   * 1080×1920 stage），顺序固定为北部 / 东北部 / 中部 / 南部。
+   * 只在 `cameraMode === 'quad'` 时生效；缺省时服务端按颜色区自动生成。
+   */
+  zoneRects?: Array<{x0: number; y0: number; x1: number; y1: number}>;
+  /**
+   * 4 分运镜的分区比例（宽:长），默认 `9:15`。写成 0:0 / 负数 / 非数字
+   * 视为非法，此时解除比例锁定，4 个框的长宽可自由调整。
+   */
+  zoneRatio?: string;
+  /**
+   * 运镜类型：`whole` = 本次改动前的整体运镜（默认，全图 → 全部排名府中心
+   * → 镜头固定）；`quad` = 4 分运镜（全图 → 逐个分区 → 片尾回全图）。
+   * 注意与平台安全区的「四分区」无关，那是另一套 UI 预留区。
+   */
+  cameraMode?: 'whole' | 'quad';
+  /**
    * Development-only switch for the safe-area overlay. It is **never** written
    * into the production render props, so an exported MP4 can never contain the
    * debug mask, borders or coordinate labels.

@@ -924,7 +924,17 @@ test('预览遮罩只画四分区：不再有独立的禁入区框', () => {
   assert.equal(/safe-keepout/.test(html), false);
   assert.equal(/interactiveRect/.test(overlay), false);
   assert.equal(/标签安全区|内框（标签安全带）/.test(html), false);
-  assert.equal(/rect class="frame"|stroke-dasharray/.test(html), false, '不应再有取景虚线框');
+  assert.equal(/rect class="frame"/.test(html), false, '不应再有旧取景框');
+  // 旧的安全区取景虚线框已删除；现在唯一的虚线属于 4 分运镜的 4 个分区框。
+  assert.equal(
+    (html.match(/stroke-dasharray/g) || []).length,
+    1,
+    '只允许 4 分运镜的分区虚线框',
+  );
+  assert.ok(
+    /\.map rect\.zone-rect\s*\{[^}]*stroke-dasharray/s.test(html),
+    '虚线只用于 .zone-rect',
+  );
   assert.ok(html.includes('顶部导航'));
   assert.ok(html.includes('核心排名内容'));
 });
@@ -941,7 +951,12 @@ test('取景参数只有一组 coreMargins：历史的两套位移/间距叠加�
   );
   assert.ok(both.includes('coreMargins'), '四分区边界应通过 coreMargins 调整');
   assert.equal(/border: 1px dashed/.test(html), false, '手机屏幕外框应是实线');
-  assert.equal(/rect class="frame"|stroke-dasharray/.test(html), false, '不应再画取景虚线框');
+  assert.equal(/rect class="frame"/.test(html), false, '不应再有旧取景框');
+  assert.equal(
+    (both.match(/stroke-dasharray/g) || []).length,
+    1,
+    '只允许 4 分运镜的分区虚线框',
+  );
   assert.equal(/mapBleed/.test(fs.readFileSync(configPath, 'utf8')), false, '底图出血参数已删除');
   // 服务端两处链路直接 resolveSafeAreaFor，不再二次加工取景矩形。
   assert.ok((server.match(/resolveSafeAreaFor\(/g) || []).length >= 2);
@@ -1435,7 +1450,9 @@ test('生命周期：读数只在 [revealAt, hideAt) 显示，全部念完从 al
     '服务端应复用时间轴的 FINALE_PAUSE_SECONDS',
   );
   assert.ok(
-    /totalDuration\s*\+\s*\n?\s*finalePauseSeconds/.test(serverSource),
+    /totalDuration\s*\+\s*\(closing\s*\?\s*closingHoldSeconds\s*:\s*finalePauseSeconds\s*\+\s*finalHoldSeconds\)/.test(
+      serverSource,
+    ),
     'videoDuration = 旁白 + 空拍 + 片尾停留，空拍不能吃掉读数时间',
   );
 });

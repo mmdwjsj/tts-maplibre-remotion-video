@@ -19,6 +19,16 @@ import { ThailandMap } from "./components/ThailandMap";
 import { SafeAreaOverlay } from "./components/SafeAreaOverlay";
 import { MAP_STAGE, blendViewport, resolveViewport } from "../framing/resolveViewport";
 import {
+  DEFAULT_ZONE_RATIO,
+  QUAD_ZONE_IDS,
+  buildCameraShots,
+  cameraStateAtFrame,
+  defaultZoneRects,
+  parseZoneRatio,
+  sanitizeZoneRects,
+  zoneViewport,
+} from "../framing/quadCamera";
+import {
   DEFAULT_SAFE_AREA_CONFIG,
   isDebugOverlayEnabled,
   resolveSafeArea,
@@ -195,15 +205,83 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
           { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
         )
       : 1;
-  const framing = useMemo(
-    () =>
-      !framingTarget.cameraMove || cameraProgress >= 1
-        ? framingTarget
-        : cameraProgress <= 0
-          ? framingIntro
-          : blendViewport(framingIntro, framingTarget, cameraProgress),
-    [framingIntro, framingTarget, cameraProgress],
-  );
+
+  /* ---------------------------------------------------------------------- *
+   * 4 分运镜（quad）。
+   *
+   * 两端（开场、片尾）都落在 framingIntro 这张「泰国全图」上，与整体模式
+   * 开场的全图完全同源。中间按每个排名府所属的颜色分区切换视口：4 个虚线
+   * 框定义在开场全图的 stage 像素坐标系里，把它们放大到核心框并中心对齐，
+   * 就是该分区的取景视口（见 quadCamera.zoneViewport 的推导）。
+   * ---------------------------------------------------------------------- */
+  const quad = useMemo(() => {
+    if (project.cameraMode !== "quad") return null;
+    const ratio = parseZoneRatio(project.zoneRatio ?? DEFAULT_ZONE_RATIO);
+    const geo = geoData as ThailandGeoJson;
+    const defaults = defaultZoneRects(framingIntro, geo, ratio);
+    const rects = sanitizeZoneRects(
+      project.zoneRects,
+      ratio,
+      defaults,
+      MAP_STAGE,
+    );
+    const viewports: Record<string, ReturnType<typeof zoneViewport>> = {
+      country: framingIntro,
+    };
+    QUAD_ZONE_IDS.forEach((zone, index) => {
+      viewports[zone] = zoneViewport(framingIntro, rects[index], design.core);
+    });
+    return {rects, viewports};
+  }, [
+    project.cameraMode,
+    project.zoneRatio,
+    project.zoneRects,
+    framingIntro,
+    design.core,
+  ]);
+
+  // 逐府解说的镜头序列：同区不生成镜头（只换高亮颜色），跨区才在名次播报
+  // 段内插值，府名开口时落位；片尾从最后一个分区拉回全图。
+  const quadShots = useMemo(() => {
+    if (!quad) return [];
+    const provinces: Array<{
+      provinceId: string;
+      windowStart: number;
+      revealAt: number;
+    }> = [];
+    timeline.segments.forEach((segment, index) => {
+      if (segment.part !== "name" || !segment.datum) return;
+      const previous = timeline.segments[index - 1];
+      provinces.push({
+        provinceId: segment.datum.provinceId,
+        windowStart:
+          previous && previous.part === "rank" ? previous.start : segment.start,
+        revealAt: segment.revealAt,
+      });
+    });
+    return buildCameraShots(
+      provinces,
+      timeline.camera,
+      timeline.finalStart,
+      timeline.finaleAt,
+    );
+  }, [quad, timeline]);
+
+  const framing = useMemo(() => {
+    // 4 分运镜：按当前帧所在的镜头段，在「全图 / 某分区」之间插值。
+    if (quad) {
+      const state = cameraStateAtFrame(quadShots, frame);
+      const from = quad.viewports[state.from];
+      const to = quad.viewports[state.to];
+      return state.progress >= 1 ? to : blendViewport(from, to, state.progress);
+    }
+    // 整体（默认）：与本次改动前完全一致。
+    return !framingTarget.cameraMove || cameraProgress >= 1
+      ? framingTarget
+      : cameraProgress <= 0
+        ? framingIntro
+        : blendViewport(framingIntro, framingTarget, cameraProgress);
+  }, [quad, quadShots, frame, framingIntro, framingTarget, cameraProgress]);
   const intro = spring({ frame, fps, config: { damping: 18, stiffness: 90 } });
   // The title is only an intro card: it leaves the stage as soon as the opening
   // line has been spoken, so it never competes with the map for attention.

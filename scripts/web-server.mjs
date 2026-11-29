@@ -139,6 +139,17 @@ try {
   );
 }
 
+/**
+ * 4 分运镜的分区映射、比例规整与默认框。和取景模块一样由预览 / 生成 / 成片
+ * 共用同一份实现，避免预览里拖好的框在 MP4 里变成另一套值。
+ */
+let quadCameraModule = null;
+try {
+  quadCameraModule = await import("../src/framing/quadCamera.ts");
+} catch (error) {
+  console.warn(`[quad] 无法加载 4 分运镜模块，运镜类型将固定为整体：${error.message}`);
+}
+
 let provinceAuditModule = null;
 try {
   provinceAuditModule = await import("../src/data/provinceAudit.ts");
@@ -834,6 +845,43 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  /**
+   * 解析请求里的 4 分运镜配置。默认框按「开场全图」投影下的四个颜色区外接
+   * 矩形生成，预览与生成走完全相同的算法与同一份 safeArea / framing 参数。
+   */
+  const resolveQuadCamera = (body, safeArea, existingIntro) => {
+    if (!framingModule || !quadCameraModule || !provinceGeoJson) return null;
+    const stage = framingModule.MAP_STAGE;
+    const framingStage = safeArea
+      ? {
+          mapRect: safeArea.mapRect,
+          labelRect: safeArea.labelRect,
+          keepOutRect: safeArea.interactiveGapRect,
+        }
+      : undefined;
+    const introViewport =
+      existingIntro ??
+      framingModule.resolveViewport(
+        provinceGeoJson,
+        (Array.isArray(body.rankings) ? body.rankings : []).map(
+          (row) => row?.provinceId,
+        ),
+        {...(body.framing ?? {}), fitMode: "full-country"},
+        stage,
+        framingStage,
+      );
+    const ratio = quadCameraModule.parseZoneRatio(
+      body.zoneRatio ?? quadCameraModule.DEFAULT_ZONE_RATIO,
+    );
+    const defaults = quadCameraModule.defaultZoneRects(
+      introViewport,
+      provinceGeoJson,
+      ratio,
+    );
+    const config = quadCameraModule.normalizeQuadCamera(body, defaults, stage);
+    return {...config, introViewport, stage};
+  };
+
   if (req.method === "POST" && pathname === "/api/framing/preview") {
     try {
       if (!framingModule || !provinceGeoJson) {
@@ -888,6 +936,9 @@ const server = http.createServer(async (req, res) => {
             }
           : undefined,
       );
+      // 4 分运镜：默认框、规整后的 4 个框、以及整张全图的投影路径。
+      // 预览在 quad 模式下用 countryPaths 画底图，框就画在这套坐标里。
+      const quad = resolveQuadCamera(body, safeArea, introViewport);
       // Path data is produced by the same projection the render uses, so what
       // the browser draws is pixel-for-pixel what Remotion will draw.
       json(res, 200, {
@@ -895,6 +946,19 @@ const server = http.createServer(async (req, res) => {
         viewport,
         introViewport: framingSummary(introViewport),
         paths: framingModule.projectFeatures(viewport, provinceGeoJson),
+        countryPaths:
+          quad && quad.cameraMode === "quad"
+            ? framingModule.projectFeatures(introViewport, provinceGeoJson)
+            : undefined,
+        quad: quad
+          ? {
+              cameraMode: quad.cameraMode,
+              zoneRatio: quad.zoneRatio,
+              zoneRects: quad.zoneRects,
+              ratioValid: quad.ratio !== null,
+              labels: quadCameraModule.QUAD_ZONE_LABELS,
+            }
+          : null,
         safeArea,
         labelAudit,
         // 排名读数：网页预览按这份矩形 + 文案把三行字画在府上，字号/基线也来自
@@ -979,6 +1043,8 @@ const server = http.createServer(async (req, res) => {
       const safeAreaAudit = auditSafeArea(safeArea, viewport, {
         labelOffsets: body.labelOffsets,
       });
+      // 4 分运镜：与 /api/framing/preview 完全同源的分区框与比例规整。
+      const quad = resolveQuadCamera(body, safeArea);
 
       const outputName = safeName(body.outputName);
       const wavPath = path.join(generatedDir, `${outputName}.wav`);
@@ -1254,6 +1320,15 @@ const server = http.createServer(async (req, res) => {
         totalFrames,
         titleEnd,
         cameraMove,
+        ...(quad && quad.cameraMode === "quad"
+          ? {
+              quad: {
+                cameraMode: "quad",
+                zoneRatio: quad.zoneRatio,
+                zoneRects: quad.zoneRects,
+              },
+            }
+          : {}),
         framing: viewport
           ? {
               // Raw options plus the values that actually took effect: without
@@ -1331,6 +1406,16 @@ const server = http.createServer(async (req, res) => {
           // bundle validates them exactly like the server just did, so preview
           // and MP4 resolve to the identical viewport.
           framing: body.framing ?? {},
+          // 4 分运镜：预览里拖好的 4 个分区框原样进成片，渲染端用同一份
+          // 开场全图投影把它们换算成分区视口。整体模式不带这三个字段，
+          // 成片与本次改动前逐帧一致。
+          ...(quad && quad.cameraMode === "quad"
+            ? {
+                cameraMode: "quad",
+                zoneRatio: quad.zoneRatio,
+                zoneRects: quad.zoneRects,
+              }
+            : {}),
           // The resolved safe area travels with the props: the render consumes
           // these exact rectangles instead of re-deriving them, so the MP4 can
           // never disagree with the preview.
