@@ -41,8 +41,35 @@ export type AudioSegment = {
 };
 
 export type ProjectData = {
+  /**
+   * 旧的单行标题。2026-12-01 起网页改用 `titleLines` 三行；这里保留仅为
+   * 兼容历史 props / 外部 API：当 `titleLines` 缺省时，它回落到「核心」行，
+   * `subtitle` 回落到「次级」行（见 resolveTitleLayout）。
+   */
   title: string;
   subtitle?: string;
+  /**
+   * 标题三行：头 / 核心 / 次级。空字符串 = 该行不显示、不占位；
+   * 三行都空则不画白色条带。渲染端、预览、安全区审计都用
+   * `resolveTitleLayout` 规整，保证三处同源。
+   */
+  titleLines?: {
+    head?: string;
+    core?: string;
+    sub?: string;
+  };
+  /** 次级行颜色（网页颜色框），缺省 / 非法回落橙色 #F28C28。 */
+  titleSubColor?: string;
+  /**
+   * 标题条带下方的附言，最多三行、右对齐、不在条带上；空行不占位。
+   * 网页默认值：第一行「数据来源」，后两行留空由用户自行填写（时间等）。
+   */
+  postscript?: string[];
+  /**
+   * 附言三行与标题三行之间的间距（px，来自网页「与标题间隔距离」框）。
+   * 缺省 / 非法回落 titleLayout.ts 的 POSTSCRIPT_GAP（默认 50）。
+   */
+  postscriptGap?: number | string;
   unit?: string;
   locale: 'en' | 'th' | 'zh';
   rankings: RankingDatum[];

@@ -1,0 +1,339 @@
+/**
+ * 视频标题（三行）与附言（三行）的排版算法 —— 2026-12-01。
+ *
+ * 「3 / 视频与 TTS 设置」里原来只有一个 `#title` 输入框，成片是一行 `<h1>`。
+ * 现在拆成「头 / 核心 / 次级」三行 + 标题下方的三行附言：
+ *
+ *  - 头（head）  ：Kanit Bold(700)      深蓝 #123B67
+ *  - 核心（core）：Kanit Bold(700)      深蓝 #123B67
+ *  - 次级（sub） ：Kanit ExtraBold(800) 橙 #F28C28（默认，可由颜色框自调）
+ *  - 三行都水平居中、**字号严格一致**（统一 TITLE_UNIFORM_FONT），任一行为空
+ *    则该行不占位；三行全空则不画白色条带。
+ *  - 内容过长时三行**整组一起自动缩小字号**（取最长行能放下的字号，见
+ *    fitFontSize / estimateTextEm）：始终等大、单行不换行、不超出屏幕、
+ *    也不会被容器裁掉。
+ *  - 白色条带：40% 不透明度，宽度 = 整个视频屏幕宽（1080），高度 = 三行
+ *    实际内容高 + 上下内边距；它只是背景，不参与安全区元素审计。
+ *  - 附言：条带下方、右对齐、不在条带上；三行都可空可删，空行不占位。
+ *    与标题的间距由网页「与标题间隔距离」框控制（默认 50px），预览 / 安全区
+ *    审计 / 成片同读 resolveTitleLayout 规整后的 postscriptGap。
+ *
+ * 这是**唯一**一份标题排版定义：渲染端 `ThailandRankingVideo`、服务端
+ * `/api/framing/preview`（下发给网页预览）、以及安全区审计的 `header:title`
+ * 矩形都从这里取值，所以网页看到的三行版面、条带高度与 MP4 完全一致。
+ *
+ * 模块零 import，保持可被 Node 类型擦除后直接执行（与 labelPlacement 一致）。
+ */
+
+/* -------------------------------------------------------------------------- *
+ * 配色与字体
+ * -------------------------------------------------------------------------- */
+
+/** 设计画布宽度（1080×1920 竖屏）。条带宽度等于它，即「整个视频屏幕宽」。 */
+export const TITLE_CANVAS_WIDTH = 1080;
+
+/** Kanit：项目把 Bold(700) / ExtraBold(800) 两个 TTF 放在 public/fonts。 */
+export const TITLE_FONT_FAMILY = '"Kanit", "Noto Sans Thai", Arial, sans-serif';
+export const TITLE_FONT_WEIGHTS = {head: 700, core: 700, sub: 800} as const;
+
+/** 标题三行 / 条带 / 附言的配色。 */
+export const TITLE_COLORS = {
+  head: '#123B67',
+  core: '#123B67',
+  /** 次级默认橙色；用户可用颜色框改，改后由 `titleSubColor` 覆盖。 */
+  sub: '#F28C28',
+  /** 条带：约 40% 不透明度的白。 */
+  band: 'rgba(255, 255, 255, 0.4)',
+  /** 附言：深蓝 + 白色细描边，压在蓝海 / 白陆地上都可读。 */
+  postscript: '#123B67',
+  postscriptHalo: '#FFFFFF',
+} as const;
+
+/* -------------------------------------------------------------------------- *
+ * 排版标尺（设计画布像素）
+ * -------------------------------------------------------------------------- */
+
+/**
+ * 标题三行**统一基础字号**（2026-12-01 用户要求「三行大小一致」）：
+ * 头 / 核心 / 次级都从同一个字号出发，再由 resolveTitleLayout 按最长行
+ * 整组一起缩小，所以任何内容组合下三行都严格等大、且不会超出屏幕。
+ * 取 68 = 原来「核心」的字号，即把原本偏小的「头(40) / 次级(30)」提到
+ * 与主标题一致，修掉「第三行 TOP 比第二行小那么多」的问题。
+ * 想整体调大调小，只改这一个常量即可。
+ */
+export const TITLE_UNIFORM_FONT = 68;
+/** 三行基础字号全部相同（保留按 key 取值的形态，兼容旧引用 / 测试）。 */
+export const TITLE_BASE_FONT = {
+  head: TITLE_UNIFORM_FONT,
+  core: TITLE_UNIFORM_FONT,
+  sub: TITLE_UNIFORM_FONT,
+} as const;
+/** 缩字下限：再长也不能小于这个字号（配合容器 overflow 兜底，绝不超屏）。 */
+export const TITLE_MIN_FONT = 16;
+/** 行高系数：行高 = 字号 × 该系数。 */
+export const TITLE_LINE_HEIGHT_RATIO = 1.18;
+/** 条带内文字左右留白（决定 fitFontSize 的可用宽度）。 */
+export const TITLE_SIDE_PADDING = 48;
+/** 条带上下内边距；三行内容高再加这两份就是条带高度。 */
+export const TITLE_BAND_PADDING_Y = 20;
+
+/**
+ * 附言与标题条带（三行）之间的垂直间距。网页「附言」右侧新增一个可填的
+ * 「与标题间隔距离」数字框，默认 50px、可随时改；这里 50 是**回落默认值**
+ * ——请求没带 / 带非法值时用它。实际生效值经 normalizePostscriptGap 规整后
+ * 写进 TitleLayout.postscriptGap，预览 / 安全区审计 / 成片都读那一份。
+ */
+export const POSTSCRIPT_GAP = 50;
+export const POSTSCRIPT_GAP_MIN = 0;
+export const POSTSCRIPT_GAP_MAX = 600;
+/** 附言：基础字号、行高系数、右侧留白、halo 宽度。 */
+export const POSTSCRIPT_BASE_FONT = 22;
+export const POSTSCRIPT_LINE_HEIGHT_RATIO = 1.35;
+export const POSTSCRIPT_SIDE_PADDING = 48;
+export const POSTSCRIPT_HALO_WIDTH = 3;
+
+/* -------------------------------------------------------------------------- *
+ * 数据结构
+ * -------------------------------------------------------------------------- */
+
+export type TitleLineKey = 'head' | 'core' | 'sub';
+
+/** 网页三个标题输入框直送这里；三个字段都可空。 */
+export type TitleLines = {
+  head?: string;
+  core?: string;
+  sub?: string;
+};
+
+export type ResolvedTitleLine = {
+  key: TitleLineKey;
+  text: string;
+  fontSize: number;
+  lineHeight: number;
+  color: string;
+  fontWeight: number;
+  fontFamily: string;
+};
+
+export type ResolvedPostscriptLine = {
+  text: string;
+  fontSize: number;
+  lineHeight: number;
+  color: string;
+  fontFamily: string;
+};
+
+export type TitleLayout = {
+  /** 只含有内容的行，顺序固定 头 → 核心 → 次级。 */
+  lines: ResolvedTitleLine[];
+  /** 条带宽度（= 屏幕宽）、高度（0 表示三行全空、不画条带）。 */
+  bandWidth: number;
+  bandHeight: number;
+  /** 只含有内容的附言行。 */
+  postscript: ResolvedPostscriptLine[];
+  postscriptHeight: number;
+  /** 实际生效的「附言与标题间距」（px，规整后）。 */
+  postscriptGap: number;
+  /** 条带 + 附言总高（审计用的 header 高度）。 */
+  totalHeight: number;
+  /** 规整后实际生效的次级颜色（回落默认橙）。 */
+  subColor: string;
+};
+
+export type TitleLayoutInput = {
+  titleLines?: unknown;
+  /** 次级行颜色（网页颜色框）；非法 / 缺省回落 TITLE_COLORS.sub。 */
+  titleSubColor?: unknown;
+  /** 附言三行：数组或 {line1,line2,line3} 都接受。 */
+  postscript?: unknown;
+  /** 附言与标题条带的间距（px）；缺省 / 非法回落 POSTSCRIPT_GAP。 */
+  postscriptGap?: unknown;
+  /** 兼容旧 props：没给 titleLines 时，把旧 title 当核心行、subtitle 当次级行。 */
+  title?: unknown;
+  subtitle?: unknown;
+};
+
+/* -------------------------------------------------------------------------- *
+ * 规整
+ * -------------------------------------------------------------------------- */
+
+const asTrimmed = (value: unknown): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+/** 合法 #RRGGBB / #RGB 才采用，否则回落默认橙。 */
+export const normalizeSubColor = (value: unknown): string => {
+  if (typeof value !== 'string') return TITLE_COLORS.sub;
+  const v = value.trim();
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v)
+    ? v
+    : TITLE_COLORS.sub;
+};
+
+/** 三个标题字段：非字符串 / 空白一律当作「这一行没填」。 */
+export const normalizeTitleLines = (
+  raw: unknown,
+  fallbackTitle?: unknown,
+  fallbackSubtitle?: unknown,
+): TitleLines => {
+  const source =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
+  // 旧 props 兼容：完全没给 titleLines 时，旧单标题落到核心行（不白屏）。
+  const lines = source
+    ? {
+        head: asTrimmed(source.head),
+        core: asTrimmed(source.core),
+        sub: asTrimmed(source.sub),
+      }
+    : {
+        head: '',
+        core: asTrimmed(fallbackTitle),
+        sub: asTrimmed(fallbackSubtitle),
+      };
+  return {head: lines.head || undefined, core: lines.core || undefined, sub: lines.sub || undefined};
+};
+
+/** 附言三行：过滤空行后保持顺序；支持数组或 line1/2/3 对象。 */
+export const normalizePostscript = (raw: unknown): string[] => {
+  let values: unknown[];
+  if (Array.isArray(raw)) {
+    values = raw.slice(0, 3);
+  } else if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    values = [obj.line1, obj.line2, obj.line3];
+  } else {
+    values = [];
+  }
+  return values.map(asTrimmed).filter(Boolean);
+};
+
+/**
+ * 「与标题间隔距离」规整：接受 number 或数字字符串（网页 number input 的值是
+ * 字符串）。空白 / 非数字 / NaN / Infinity 一律回落默认 POSTSCRIPT_GAP；有效值
+ * 四舍五入取整并夹到 [MIN, MAX]，避免负值把附言叠到条带上、或超大值把附言
+ * 顶出 1920 高的画布。渲染 / 预览 / 安全区审计都用这一个返回值。
+ */
+export const normalizePostscriptGap = (raw: unknown): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return POSTSCRIPT_GAP;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return POSTSCRIPT_GAP;
+  return Math.min(
+    POSTSCRIPT_GAP_MAX,
+    Math.max(POSTSCRIPT_GAP_MIN, Math.round(n)),
+  );
+};
+
+/* -------------------------------------------------------------------------- *
+ * 字号自适应
+ * -------------------------------------------------------------------------- */
+
+/**
+ * 一行文字的估算宽度（单位 em；乘字号即 px）。按字符类别取**偏保守的上限**：
+ * 拉丁（Kanit 大写偏宽）0.68em、空格 0.32em、泰文 / CJK 1.05em。估得比真实
+ * 略大，fitFontSize 缩完后的字一定放得下、不会被容器裁掉。
+ *
+ * 旧的「visualLength(ASCII×0.55) × TITLE_CHAR_WIDTH(0.6)」是双重折扣，只有
+ * 真实字宽的一半左右：长标题被判成「放得下」而不缩，最后被 overflow 切掉 ——
+ * 这正是「内容过长自动缩小没实现」的根因。这里改成单一、保守的 em 估算。
+ */
+export const estimateTextEm = (text: string): number =>
+  Array.from(text).reduce((sum, char) => {
+    if (char === ' ') return sum + 0.32;
+    if (/[\u0000-\u00ff]/.test(char)) return sum + 0.68;
+    return sum + 1.05;
+  }, 0);
+
+/**
+ * 单行不换行、不超出 maxWidth：按保守估宽反推可用字号，放得下就用基础字号，
+ * 放不下就缩到刚好装得下（缩到 TITLE_MIN_FONT 封顶）。渲染端再配
+ * `overflow: hidden` 兜底，保证任何内容都不会跑到屏幕外。
+ */
+export const fitFontSize = (
+  text: string,
+  base: number,
+  maxWidth: number,
+  min = TITLE_MIN_FONT,
+): number => {
+  const em = estimateTextEm(text);
+  if (em <= 0) return base;
+  if (em * base <= maxWidth) return base;
+  return Math.max(min, Math.floor(maxWidth / em));
+};
+
+/* -------------------------------------------------------------------------- *
+ * 解析完整版面
+ * -------------------------------------------------------------------------- */
+
+export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout => {
+  const rawLines = normalizeTitleLines(input.titleLines, input.title, input.subtitle);
+  const subColor = normalizeSubColor(input.titleSubColor);
+  const colors: Record<TitleLineKey, string> = {
+    head: TITLE_COLORS.head,
+    core: TITLE_COLORS.core,
+    sub: subColor,
+  };
+  const maxTextWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
+
+  const presentKeys = (['head', 'core', 'sub'] as TitleLineKey[]).filter(
+    (key) => rawLines[key],
+  );
+  // 三行严格等大：每行先按统一基础字号算「能放下的最大字号」，取最小值作为
+  // 整组唯一字号。任一行过长 → 三行一起缩小；短行也保持同样大小，绝不会
+  // 一行大一行小。「大小一致」与「内容过长自动缩小 / 不超屏」同时成立。
+  // 字号只在这里算一次，渲染端 / 预览 / 安全区审计都读同一份 lines[].fontSize。
+  const uniformFontSize = presentKeys.length
+    ? Math.min(
+        ...presentKeys.map((key) =>
+          fitFontSize(rawLines[key] as string, TITLE_UNIFORM_FONT, maxTextWidth),
+        ),
+      )
+    : TITLE_UNIFORM_FONT;
+
+  const lines: ResolvedTitleLine[] = presentKeys.map((key) => ({
+    key,
+    text: rawLines[key] as string,
+    fontSize: uniformFontSize,
+    lineHeight: Math.round(uniformFontSize * TITLE_LINE_HEIGHT_RATIO),
+    color: colors[key],
+    fontWeight: TITLE_FONT_WEIGHTS[key],
+    fontFamily: TITLE_FONT_FAMILY,
+  }));
+
+  const bandHeight = lines.length
+    ? lines.reduce((sum, line) => sum + line.lineHeight, 0) + 2 * TITLE_BAND_PADDING_Y
+    : 0;
+
+  const postscript: ResolvedPostscriptLine[] = normalizePostscript(input.postscript).map(
+    (text) => {
+      const fontSize = fitFontSize(
+        text,
+        POSTSCRIPT_BASE_FONT,
+        TITLE_CANVAS_WIDTH - 2 * POSTSCRIPT_SIDE_PADDING,
+      );
+      return {
+        text,
+        fontSize,
+        lineHeight: Math.round(fontSize * POSTSCRIPT_LINE_HEIGHT_RATIO),
+        color: TITLE_COLORS.postscript,
+        fontFamily: TITLE_FONT_FAMILY,
+      };
+    },
+  );
+  const postscriptHeight = postscript.reduce((sum, line) => sum + line.lineHeight, 0);
+  const postscriptGap = normalizePostscriptGap(input.postscriptGap);
+  // 有附言时才把间距计入总高：附言全空则条带下方不占位，间距也就不影响版面。
+  const totalHeight =
+    bandHeight + (postscriptHeight ? postscriptGap + postscriptHeight : 0);
+
+  return {
+    lines,
+    bandWidth: TITLE_CANVAS_WIDTH,
+    bandHeight,
+    postscript,
+    postscriptHeight,
+    postscriptGap,
+    totalHeight,
+    subColor,
+  };
+};

@@ -15,8 +15,16 @@ import {
   findRevealedSegmentIndex,
 } from "../timeline/buildTimeline";
 import { theme } from "../config/theme";
+import "./fonts";
 import { ThailandMap } from "./components/ThailandMap";
 import { SafeAreaOverlay } from "./components/SafeAreaOverlay";
+import {
+  POSTSCRIPT_HALO_WIDTH,
+  POSTSCRIPT_SIDE_PADDING,
+  TITLE_COLORS,
+  TITLE_SIDE_PADDING,
+  resolveTitleLayout,
+} from "./layout/titleLayout";
 import { MAP_STAGE, blendViewport, resolveViewport } from "../framing/resolveViewport";
 import {
   DEFAULT_ZONE_RATIO,
@@ -45,13 +53,13 @@ const DESIGN_HEIGHT = 1920;
 // container size in SVG user units, so the resolved viewport is always computed
 // against the real container. Header and footer float above it.
 //
-// The title deliberately owns **no band of its own**: it is an intro card that
-// fades out with the opening line, so reserving a strip at the top of the framing
-// rect wastes a fifth of the picture for two seconds. It sits directly on the map
-// with its centre one third of the way down the framing rect, and stays legible
-// on its own — dark ink on bright water or white land. No scrim either: a
-// gradient band would read as a separate zone, which is exactly what this layout
-// avoids. The footer carries no text, so it has none for the same reason.
+// 2026-12-01：标题从单行 `<h1>` 改为「头 / 核心 / 次级」三行，压在一条 40%
+// 白色条带上（条带宽 = 整个屏幕宽、高 = 三行实际内容高），条带下方另有三行
+// 右对齐附言（不在条带上）。三行与附言都可空、空行不占位；三行**字号严格
+// 一致**，内容过长时由最长行决定、三行整组一起自动缩小以保证不超出屏幕
+// （见 titleLayout.ts 的 uniformFontSize）。整组仍沿用旧逻辑：中心落在核心框
+// 上 1/3 处，随开场白一起淡出。排版数值全部来自 `titleLayout.ts`，预览与
+// 安全区审计同源。
 
 /** Frames the title takes to fade away once the opening line has been spoken. */
 const TITLE_FADE_FRAMES = 9;
@@ -299,19 +307,32 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       : 1;
   const scale = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT);
 
-  // 标题字体自适应变小
-  const getTitleFontSize = (title: string) => {
-    const visualLength = Array.from(title.trim()).reduce((length, char) => {
-      return length + (/[\u0000-\u00ff]/.test(char) ? 0.55 : 1);
-    }, 0);
-
-    if (visualLength <= 20) return 46;
-    if (visualLength <= 30) return 42;
-    if (visualLength <= 42) return 38;
-    return 34;
-  };
-
-  const titleFontSize = getTitleFontSize(project.title);
+  // 标题三行 + 附言三行的完整版面：行序列、整组统一自适应字号（三行等大）/
+  // 颜色 / 字重、条带高度都由共享模块给出；空行不占位，三行全空时
+  // bandHeight = 0 不画条带。
+  const titleLayout = useMemo(
+    () =>
+      resolveTitleLayout({
+        titleLines: project.titleLines,
+        titleSubColor: project.titleSubColor,
+        postscript: project.postscript,
+        postscriptGap: project.postscriptGap,
+        title: project.title,
+        subtitle: project.subtitle,
+      }),
+    [
+      project.titleLines,
+      project.titleSubColor,
+      project.postscript,
+      project.postscriptGap,
+      project.title,
+      project.subtitle,
+    ],
+  );
+  // 条带 / 附言整组的中心：沿用旧标题「核心框上 1/3」的高度位置。
+  // 条带以上下半高居中于该点，附言顺次排在条带下方。
+  const titleCenterY =
+    design.core.y0 + (design.core.y1 - design.core.y0) / 3;
 
   return (
     <AbsoluteFill
@@ -363,47 +384,100 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
             framing={framing}
           />
         </div>
-        {/* The headline is an overlay, not a zone: its centre sits one third of
-            the way down the framing rect, it spans that rect's full width, and it
-            simply fades out with the opening line. Nothing is reserved for it —
-            no top band, no scrim — so the map keeps the whole framing rect
-            before, during and after the title. */}
-        <header
-          style={{
-            position: "absolute",
-            top: design.core.y0 + (design.core.y1 - design.core.y0) / 3,
-            left: design.core.x0 + 32,
-            right: DESIGN_WIDTH - design.core.x1 + 32,
-            textAlign: "center",
-            opacity: intro * titleOpacity,
-            transform: `translateY(calc(-50% + ${(1 - intro) * 18 - (1 - titleOpacity) * 16}px))`,
-          }}
-        >
-          {/* <div style={{ fontSize: 22, letterSpacing: 7, color: theme.accent }}>
-            DATA / THAILAND
-          </div> */}
-          <h1
+        {/* 标题三行 + 40% 白条带 + 条带下方的附言三行。
+            整组中心沿用旧标题的「核心框上 1/3」位置，随开场白一起淡出。
+            行序列 / 逐行自适应字号 / 颜色 / 条带高度全部来自 `titleLayout`，
+            所以网页预览、安全区审计与 MP4 看到的是同一份版面。 */}
+        {titleLayout.totalHeight > 0 ? (
+          <header
             style={{
-              fontSize: titleFontSize,
-              lineHeight: 1.15,
-              margin: "0 0 8px",
-              letterSpacing: 1,
-              overflowWrap: "anywhere",
-              textAlign: "center",
-
-              // 最多显示两行
-              display: "-webkit-box",
-              WebkitBoxOrient: "vertical",
-              WebkitLineClamp: 2,
-              overflow: "hidden",
+              position: "absolute",
+              left: 0,
+              width: DESIGN_WIDTH,
+              // 条带中心对齐旧标题中心；附言顺次排在条带下方。
+              top: titleCenterY - titleLayout.bandHeight / 2,
+              opacity: intro * titleOpacity,
+              transform: `translateY(${(1 - intro) * 18 - (1 - titleOpacity) * 16}px)`,
             }}
           >
-            {project.title}
-          </h1>
-          <div style={{ fontSize: 28, color: theme.mutedText }}>
-            {project.subtitle}
-          </div>
-        </header>
+            {/* 白色条带：宽 = 整个视频屏幕宽，高 = 三行实际内容高 + 上下内边距。
+                三行全空时 bandHeight = 0，这里整块不渲染。 */}
+            {titleLayout.bandHeight > 0 ? (
+              <div
+                style={{
+                  width: "100%",
+                  height: titleLayout.bandHeight,
+                  background: TITLE_COLORS.band,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                }}
+              >
+                {titleLayout.lines.map((line) => (
+                  <div
+                    key={line.key}
+                    style={{
+                      boxSizing: "border-box",
+                      width: `calc(100% - ${TITLE_SIDE_PADDING * 2}px)`,
+                      height: line.lineHeight,
+                      lineHeight: `${line.lineHeight}px`,
+                      fontSize: line.fontSize,
+                      fontFamily: line.fontFamily,
+                      fontWeight: line.fontWeight,
+                      color: line.color,
+                      textAlign: "center",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {line.text}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {/* 附言：条带下方、右对齐、不在白色条带上；三行都可空，空行不占位。
+                与标题的距离由网页「与标题间隔距离」框决定（titleLayout.postscriptGap）。
+                深蓝字配白色细描边，压在蓝海 / 白陆地上都可读。 */}
+            {titleLayout.postscript.length > 0 ? (
+              <div
+                style={{
+                  boxSizing: "border-box",
+                  width: "100%",
+                  paddingTop: titleLayout.postscriptGap,
+                  paddingRight: POSTSCRIPT_SIDE_PADDING,
+                  textAlign: "right",
+                }}
+              >
+                {titleLayout.postscript.map((line, index) => (
+                  <div
+                    key={index}
+                    style={{
+                      height: line.lineHeight,
+                      lineHeight: `${line.lineHeight}px`,
+                      fontSize: line.fontSize,
+                      fontFamily: line.fontFamily,
+                      fontWeight: 700,
+                      color: line.color,
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      // 白色光晕当 halo：深蓝字压在蓝海 / 白陆地上都读得清，
+                      // 且不像 -webkit-text-stroke 那样盖住字形。
+                      textShadow: [
+                        `0 0 ${POSTSCRIPT_HALO_WIDTH}px ${TITLE_COLORS.postscriptHalo}`,
+                        `0 0 ${POSTSCRIPT_HALO_WIDTH}px ${TITLE_COLORS.postscriptHalo}`,
+                        `0 0 ${POSTSCRIPT_HALO_WIDTH * 2}px ${TITLE_COLORS.postscriptHalo}`,
+                      ].join(", "),
+                    }}
+                  >
+                    {line.text}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </header>
+        ) : null}
         <footer
           style={{
             position: "absolute",

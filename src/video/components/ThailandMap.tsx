@@ -258,7 +258,7 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
           if (!value) return null;
           return <text key={line.key}
             x={textX} y={textY + line.baseline}
-            fill={theme.text} fontSize={line.fontSize} fontWeight="700"
+            fill={theme.readoutInk} fontSize={line.fontSize} fontWeight="700"
             letterSpacing={line.key === 'rank' ? '2' : undefined}
             {...HALO}>{value}</text>;
         })}

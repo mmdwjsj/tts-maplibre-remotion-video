@@ -5,6 +5,23 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>泰国府级排名音视频生成器</title>
   <style>
+    /* 标题三行用的 Kanit：与 Remotion 端 staticFile 引的是同一份 TTF，
+       预览页用 CSS @font-face 加载，网页与 MP4 字体一致。 */
+    @font-face {
+      font-family: "Kanit";
+      src: url("/fonts/Kanit-Bold.ttf") format("truetype");
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Kanit";
+      src: url("/fonts/Kanit-ExtraBold.ttf") format("truetype");
+      font-weight: 800;
+      font-style: normal;
+      font-display: swap;
+    }
+
     :root {
       --header-h: 34px;
       font-family: Inter, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -284,6 +301,65 @@
       font-weight: 400;
     }
 
+    /* 视频标题三行 / 附言三行：多个输入框纵向排开，颜色框单独一行。 */
+    .title-field input {
+      margin-bottom: 4px;
+    }
+    .title-field .color-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .title-field .color-row label {
+      margin: 0;
+      white-space: nowrap;
+    }
+    .title-field input[type="color"] {
+      width: 52px;
+      height: 26px;
+      padding: 1px;
+      margin: 0;
+      cursor: pointer;
+    }
+    /* 附言三行（左）+ 与标题间隔距离（右）：横向并排，右侧单独一个数字框，
+       避免附言设置与标题设置上下挤在一起；窄屏时右侧框自动换行。 */
+    .title-field .postscript-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .title-field .postscript-lines {
+      flex: 1 1 200px;
+      min-width: 0;
+    }
+    .title-field .postscript-lines input {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 4px;
+    }
+    .title-field .postscript-gap-field {
+      flex: 0 0 130px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .title-field .postscript-gap-field label {
+      margin: 0;
+      line-height: 1.3;
+    }
+    .title-field .postscript-gap-field input {
+      width: 100%;
+      box-sizing: border-box;
+      margin: 0;
+    }
+    .title-field .postscript-gap-field .hint {
+      margin: 0;
+      line-height: 1.3;
+    }
+
     .field-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -554,10 +630,12 @@
 
     /* 陆地配色对齐 src/config/theme.ts（B8）：
        未上榜府 = 纯白陆地 + 灰色细界，上榜府按名次取色（单一橙色系，
-       名次越靠前越深），填充色由脚本内联写入 —— 与 theme.rankFill 同一套色值。 */
+       名次越靠前越深），填充色由脚本内联写入 —— 与 theme.rankFill 同一套色值。
+       2026-12-01：府界由 #8c9ba5 调淡为 #c7d3db（上榜府白描边 / 当前府橙
+       描边不变），与 theme.provinceBorder 同源。 */
     .map path {
       fill: #ffffff;
-      stroke: #8c9ba5;
+      stroke: #c7d3db;
       stroke-width: 1.1;
     }
 
@@ -747,21 +825,11 @@
       color: #ffd18a;
     }
 
-    /* 预览里的标题是**浮层**，不是顶部一条带：位置与成片同源，由脚本按
-       「核心框顶部往下 1/3」写入 top（这里 33.333% 只是脚本算出来之前的兜底），
-       垂直靠 translateY(-50%) 让文字中心落在那个点上。 */
+    /* 预览标题已改由 SVG 按服务端下发的 titleLayout 绘制（头/核心/次级三行
+       + 40% 白条带 + 附言三行），旧的「单行文本浮层」不再使用，保留节点仅为
+       兼容旧脚本引用，故直接隐藏。 */
     .preview-title {
-      position: absolute;
-      top: 33.333%;
-      right: 8px;
-      left: 8px;
-      transform: translateY(-50%);
-      /* 浅色主题：标题是深墨绿压在蓝海/白陆地上（与 theme.text 一致）。 */
-      color: #203027;
-      font-size: 13px;
-      font-weight: 700;
-      line-height: 1.25;
-      text-align: center;
+      display: none;
     }
 
     /* 说明文字挪出预览框：竖屏预览里塞不下这段长句。 */
@@ -1365,9 +1433,35 @@
       <h2>3 / 视频与 TTS 设置</h2>
 
       <div class="scroll-body">
-        <div class="field">
-          <label for="title">视频标题</label>
-          <input id="title" value="THAILAND PROVINCE RANKING" />
+        <!-- 视频标题：头 / 核心 / 次级三行，各占一行、都可空；空行不占位，
+             三行全空则不画 40% 白条带。内容过长由服务端自动缩字号，绝不超屏。 -->
+        <div class="field title-field">
+          <label>视频标题 <span class="label-note">（头 / 核心 / 次级，三行都可空）</span></label>
+          <input id="titleHead" data-title-input placeholder="头（可空）" value="" />
+          <input id="titleCore" data-title-input placeholder="核心（可空）" value="THAILAND PROVINCE RANKING" />
+          <input id="titleSub" data-title-input placeholder="次级（可空）" value="" />
+          <div class="color-row">
+            <label for="titleSubColor">次级颜色</label>
+            <input id="titleSubColor" data-title-input type="color" value="#F28C28" />
+          </div>
+        </div>
+
+        <!-- 附言：标题条带下方、右对齐、不在条带上；三行都可空可删。
+             右侧「与标题间隔距离」控制附言三行与标题三行之间的距离，默认 50px。 -->
+        <div class="field title-field">
+          <label>附言 <span class="label-note">（条带下方、右对齐，三行都可空）</span></label>
+          <div class="postscript-row">
+            <div class="postscript-lines">
+              <input id="postscript1" data-title-input placeholder="第 1 行（可空）" value="数据来源" />
+              <input id="postscript2" data-title-input placeholder="第 2 行（可空）" value="" />
+              <input id="postscript3" data-title-input placeholder="第 3 行（可空，可填时间）" value="" />
+            </div>
+            <div class="postscript-gap-field">
+              <label for="postscriptGap">与标题间隔距离（px）</label>
+              <input id="postscriptGap" data-title-input type="number" min="0" max="600" step="1" value="180" />
+              <div class="hint">附言三行与标题三行之间的间距，默认 180px</div>
+            </div>
+          </div>
         </div>
 
         <div class="field">
@@ -2440,6 +2534,75 @@
       },
     );
 
+    /* ------------------------------------------------------------------ *
+     * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离。
+     * 三行都可空，空行不占位；附言默认首行「数据来源」；间距默认 50px。
+     * 预览与生成请求共用 titleState()，服务端按共享 titleLayout.ts 算版面。
+     * ------------------------------------------------------------------ */
+    const TITLE_SETTINGS_KEY = "thailand-ranking.title.v1";
+    const TITLE_SETTINGS_DEFAULTS = {
+      head: "",
+      core: "THAILAND PROVINCE RANKING",
+      sub: "",
+      subColor: "#F28C28",
+      ps1: "数据来源",
+      ps2: "",
+      ps3: "",
+      psGap: "50",
+    };
+    const TITLE_INPUT_IDS = {
+      head: "#titleHead",
+      core: "#titleCore",
+      sub: "#titleSub",
+      subColor: "#titleSubColor",
+      ps1: "#postscript1",
+      ps2: "#postscript2",
+      ps3: "#postscript3",
+      psGap: "#postscriptGap",
+    };
+    let titleSettings = (() => {
+      const out = { ...TITLE_SETTINGS_DEFAULTS };
+      try {
+        const raw = JSON.parse(readStored(TITLE_SETTINGS_KEY, "null"));
+        if (raw && typeof raw === "object") {
+          for (const key of Object.keys(TITLE_SETTINGS_DEFAULTS)) {
+            if (typeof raw[key] === "string") out[key] = raw[key];
+          }
+        }
+      } catch {
+        /* 隐私模式 / 旧数据：用默认值 */
+      }
+      return out;
+    })();
+    // 初始化回填输入框（HTML 里写的是默认值，localStorage 优先）。
+    for (const [key, selector] of Object.entries(TITLE_INPUT_IDS)) {
+      $(selector).value = titleSettings[key];
+    }
+    const persistTitleSettings = () => {
+      for (const [key, selector] of Object.entries(TITLE_INPUT_IDS)) {
+        titleSettings[key] = $(selector).value;
+      }
+      writeStored(TITLE_SETTINGS_KEY, JSON.stringify(titleSettings));
+    };
+    /** 预览与生成请求共用的一组标题 / 附言字段。 */
+    const titleState = () => ({
+      titleLines: {
+        head: $("#titleHead").value,
+        core: $("#titleCore").value,
+        sub: $("#titleSub").value,
+      },
+      titleSubColor: $("#titleSubColor").value,
+      postscript: [
+        $("#postscript1").value,
+        $("#postscript2").value,
+        $("#postscript3").value,
+      ],
+      // 附言三行与标题三行之间的间距（px）；服务端按共享模块规整后生效。
+      postscriptGap: $("#postscriptGap").value,
+      // 兼容：timeline.title / 旧 props 的单标题回退用核心行。
+      title: $("#titleCore").value.trim(),
+    });
+
     const columnToggle = $("#displayColumnToggle");
     const columnPanel = $("#displayColumnPanel");
     columnToggle.addEventListener("click", (event) => {
@@ -2626,6 +2789,8 @@
         labelAudit,
         labels,
         labelStyle,
+        titleLayout,
+        titlePreview,
       } = payload;
 
       // 4 分运镜：预览底图换成开场「整张泰国全图」的投影，4 个虚线框就画在
@@ -2763,6 +2928,66 @@
           .join("");
       };
 
+      /**
+       * 标题三行 + 40% 白条带 + 附言三行：完全照服务端下发的 titleLayout 画，
+       * 数值来自共享模块 titleLayout.ts，所以网页预览与 MP4 是同一份版面。
+       * 坐标系 = viewport.stage（1080×1920 design canvas），条带通栏。
+       * 行基线取「行盒中心 + 字号×0.35」，与共享模块的视觉中心口径一致。
+       */
+      const titleSvg = (layout, preview, centerY) => {
+        if (!layout || !preview || !(Number(layout.totalHeight) > 0)) return "";
+        const W = Number(preview.canvasWidth) || 1080;
+        const bandH = Number(layout.bandHeight) || 0;
+        const bandTop = centerY - bandH / 2;
+        const parts = [];
+        // 40% 白条带：把 rgba 字符串拆成 fill + fill-opacity，SVG 兼容最好。
+        const rgba = /^rgba?\(([^)]+)\)$/i.exec(String(preview.band || ""));
+        let bandAttrs = `fill="${escapeHtml(String(preview.band || "rgba(255,255,255,0.4)"))}"`;
+        if (rgba) {
+          const c = rgba[1].split(",").map((v) => v.trim());
+          bandAttrs = `fill="rgb(${c.slice(0, 3).join(",")})" fill-opacity="${c[3] ?? 1}"`;
+        }
+        if (bandH > 0) {
+          parts.push(
+            `<rect x="0" y="${bandTop}" width="${W}" height="${bandH}" ${bandAttrs}></rect>`,
+          );
+          // 渲染端条带用 flex 垂直居中（上下各留 bandPaddingY），预览从
+          // 「条带顶 + 内边距」起画才与成片逐像素一致。
+          let top = bandTop + (Number(preview.bandPaddingY) || 0);
+          (Array.isArray(layout.lines) ? layout.lines : []).forEach((line) => {
+            const lh = Number(line.lineHeight) || 0;
+            const fs = Number(line.fontSize) || 0;
+            const y = top + lh / 2 + fs * 0.35;
+            parts.push(
+              `<text x="${W / 2}" y="${y}" text-anchor="middle"` +
+                ` font-size="${fs}" font-weight="${Number(line.fontWeight) || 700}"` +
+                ` font-family="${escapeHtml(String(line.fontFamily || "Kanit, sans-serif"))}"` +
+                ` fill="${escapeHtml(String(line.color))}">${escapeHtml(String(line.text))}</text>`,
+            );
+            top += lh;
+          });
+        }
+        // 附言：条带下方、右对齐、不在条带上；白色细描边当 halo。
+        let psTop = bandTop + bandH + (Number(preview.postscriptGap) || 0);
+        const psRight = W - (Number(preview.postscriptSidePadding) || 0);
+        (Array.isArray(layout.postscript) ? layout.postscript : []).forEach((line) => {
+          const lh = Number(line.lineHeight) || 0;
+          const fs = Number(line.fontSize) || 0;
+          const y = psTop + lh / 2 + fs * 0.35;
+          parts.push(
+            `<text x="${psRight}" y="${y}" text-anchor="end"` +
+              ` font-size="${fs}" font-weight="700"` +
+              ` font-family="${escapeHtml(String(line.fontFamily || "Kanit, sans-serif"))}"` +
+              ` fill="${escapeHtml(String(line.color))}"` +
+              ` stroke="${escapeHtml(String(preview.postscriptHalo || "#ffffff"))}"` +
+              ` stroke-width="3" stroke-linejoin="round" paint-order="stroke">` +
+              `${escapeHtml(String(line.text))}</text>`,
+          );
+          psTop += lh;
+        });
+        return `<g class="title-layer" pointer-events="none">${parts.join("")}</g>`;
+      };
+
       const { width, height } = viewport.stage;
       // 取景矩形 = 核心区：地图与文字共用一条边界，页面里只有这一个框。
       const band = viewport.labelRect;
@@ -2778,16 +3003,13 @@
         ? `<rect class="safe-core" x="${coreBox.x0}" y="${coreBox.y0}" ` +
           `width="${Math.max(0, coreBox.x1 - coreBox.x0)}" height="${Math.max(0, coreBox.y1 - coreBox.y0)}"></rect>`
         : "";
-      // 标题浮层与成片同源：文字中心落在核心框顶部往下 1/3 处。原来这里写死
-      // top:10px（预览顶部），看起来像「标题还占一条区」，实际只是网页没跟渲染
-      // 端同步；现在两边都用同一个 1/3 比例，改四边参数标题也跟着走。
-      if (coreBox && viewport.stage.height > 0) {
-        const titleY =
-          coreBox.y0 + (coreBox.y1 - coreBox.y0) / 3;
-        $("#previewTitle").style.top = `${
-          (titleY / viewport.stage.height) * 100
-        }%`;
-      }
+      // 标题三行 / 白条带 / 附言与成片同源：条带中心落在核心框顶部往下 1/3
+      // 处，整组按服务端下发的 titleLayout 画进 SVG（见 titleSvg），不再用旧的
+      // 单行 HTML 浮层。改四边参数时标题跟着核心框一起走。
+      const titleCenterY = coreBox
+        ? coreBox.y0 + (coreBox.y1 - coreBox.y0) / 3
+        : viewport.stage.height / 3;
+      const titleLayerSvg = titleSvg(titleLayout, titlePreview, titleCenterY);
       // 绘制顺序：府形状 → 排名读数 → 可选的四分区压暗带 → 核心框（永远最上层）。
       // 标题遮盖带已删除：渲染端不再有这条带，预览也不该画。
       map.innerHTML =
@@ -2805,6 +3027,9 @@
               ),
             )
           : labelSvg(labels, labelStyle)) +
+        // 标题三行 + 40% 白条带 + 附言：与成片同源，画在读数之上（成片里
+        // header 也在地图之后渲染）。
+        titleLayerSvg +
         // 安全区遮罩只在这里（网页预览）出现，且只有开关打开时才画。
         (safeAreaPreviewEnabled() && safeArea
           ? safeAreaOverlaySvg(safeArea, viewport.stage)
@@ -2867,6 +3092,8 @@
             ...quadState(),
             // 显示列：预览读数按这组开关画，成片用同一份。
             displayColumns: displayColumnsState(),
+            // 标题三行 + 附言三行 + 与标题间距：预览按服务端算出的版面画。
+            ...titleState(),
             // 预览图里拖出来的读数偏移：审计按这份实际版面检查重叠。
             labelOffsets,
           }),
@@ -3716,9 +3943,16 @@
 
     renderLabelOffsetState();
 
-    $("#title").addEventListener("input", (event) => {
-      $("#previewTitle").textContent = event.target.value;
-    });
+    // 标题三行 / 颜色 / 附言三行 / 与标题间距：任何改动都重新拉一次预览（服务端按共享
+    // titleLayout 算版面），并把当前值写进 localStorage。
+    Array.from(document.querySelectorAll("[data-title-input]")).forEach(
+      (input) => {
+        input.addEventListener("input", () => {
+          persistTitleSettings();
+          scheduleFramingPreview();
+        });
+      },
+    );
 
     $("#outputName").addEventListener("blur", (event) => {
       event.target.value = safeName(event.target.value);
@@ -3819,7 +4053,8 @@
 
       try {
         const payload = {
-          title: $("#title").value.trim(),
+          // 标题三行 + 附言三行 + 与标题间距 + 兼容用的单行 title（核心行）。
+          ...titleState(),
           outputName: safeName($("#outputName").value),
           opening: $("#opening").value.trim(),
           // 空字符串 = 不加结束语，服务端走「无结束语」的旧路径。

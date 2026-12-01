@@ -32,6 +32,9 @@ const mime = {
   ".wav": "audio/wav",
   ".png": "image/png",
   ".css": "text/css",
+  // Kanit 标题字体：网页预览与 Remotion 静态资源都从 public/fonts 读。
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
 };
 const json = (res, status, value) => {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -182,6 +185,14 @@ try {
   console.warn(
     `[safe-area] 无法加载标签落位模块，标签落位审计不可用：${error.message}`,
   );
+}
+
+/** 标题三行 / 附言三行的共享排版：预览下发与成片、审计同一份数值。 */
+let titleLayoutModule = null;
+try {
+  titleLayoutModule = await import("../src/video/layout/titleLayout.ts");
+} catch (error) {
+  console.warn(`[title] 无法加载标题排版模块，标题预览将退回单文本：${error.message}`);
 }
 
 /**
@@ -358,7 +369,8 @@ const labelStyle = () => {
     font: p ? {...p.LABEL_FONT_SIZE} : {rank: 18, name: 27, value: 20},
     baseline: p ? {...p.LABEL_BASELINE} : {rank: 26, name: 57, value: 84},
     box: p ? {...p.LABEL_BOX} : {width: 230, height: 92},
-    ink: themeModule?.theme?.text ?? "#203027",
+    // 读数专用深蓝 #123B67（2026-12-01 起与标题同色系），不跟随 theme.text。
+    ink: themeModule?.theme?.readoutInk ?? "#123B67",
     halo: p ? p.LABEL_HALO.color : "#FFFFFF",
     haloWidth: p ? p.LABEL_HALO.width : 6,
     // 拖拽上限：预览页用它判断「拖飞了」并弹回原位，与渲染端同一个数。
@@ -492,7 +504,11 @@ const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets, columns) =
  * layout, not of a second guess. Nothing is silently hidden: every conflict is
  * reported with the element id, its component, the direction and the pixels.
  */
-const auditSafeArea = (resolution, viewport, { silent = false, labelOffsets } = {}) => {
+const auditSafeArea = (
+  resolution,
+  viewport,
+  { silent = false, labelOffsets, titleLayout } = {},
+) => {
   if (!safeAreaModule || !viewport || !resolution) return null;
   const elements = [];
 
@@ -518,12 +534,21 @@ const auditSafeArea = (resolution, viewport, { silent = false, labelOffsets } = 
   }
 
   // The fixed headline blocks: their rects mirror the styles the render applies.
-  // The title owns no band any more — it is an overlay whose centre sits one
-  // third of the way down the core rect, about 110px tall, and it fades out with
-  // the opening line. The footer sits just inside the core rect's bottom edge.
+  // 2026-12-01：标题改为「头/核心/次级」三行 + 40% 白条带 + 下方三行附言，
+  // 行序列与高度来自共享 titleLayout.ts。条带中心仍落在核心框上 1/3 处
+  // （titleCenterY），整组从「条带顶」排到「附言底」，高度 totalHeight。
+  // 审计按核心区口径取 x（条带实际通栏 1080px，见 titleLayout.ts），纵向用
+  // 真实高度；没有 titleLayout 时退回历史的 110px 近似，旧调用不受影响。
+  // The footer sits just inside the core rect's bottom edge.
   const titleCenterY =
     resolution.coreRect.y0 +
     (resolution.coreRect.y1 - resolution.coreRect.y0) / 3;
+  const titleTopY = titleLayout
+    ? titleCenterY - (titleLayout.bandHeight || 0) / 2
+    : titleCenterY - 55;
+  const titleBottomY = titleLayout
+    ? titleTopY + titleLayout.totalHeight
+    : titleCenterY + 55;
   elements.push(
     {
       id: "header:title",
@@ -531,9 +556,9 @@ const auditSafeArea = (resolution, viewport, { silent = false, labelOffsets } = 
       kind: "text",
       rect: {
         x0: resolution.coreRect.x0,
-        y0: titleCenterY - 55,
+        y0: titleTopY,
         x1: resolution.coreRect.x1,
-        y1: titleCenterY + 55,
+        y1: titleBottomY,
       },
     },
     {
@@ -1018,9 +1043,22 @@ const server = http.createServer(async (req, res) => {
             labelAnchorY: labelLayout.anchorY,
           }
         : viewport;
+      // 标题三行 + 附言三行：网页工具条直送，服务端用共享排版模块算出逐行
+      // 字号 / 颜色 / 条带高度，预览照着画，与成片、安全区审计同一份数值。
+      const titleLayout = titleLayoutModule
+        ? titleLayoutModule.resolveTitleLayout({
+            titleLines: body.titleLines,
+            titleSubColor: body.titleSubColor,
+            postscript: body.postscript,
+            postscriptGap: body.postscriptGap,
+            title: body.title,
+            subtitle: body.subtitle,
+          })
+        : null;
       const labelAudit = auditSafeArea(safeArea, labelViewport, {
         silent: true,
         labelOffsets: body.labelOffsets,
+        titleLayout,
       });
       // Opening position of the intro camera move: the whole country, resolved
       // with the same options the render uses (only `fitMode` is overridden), so
@@ -1096,6 +1134,26 @@ const server = http.createServer(async (req, res) => {
         labelStyle: labelStyle(),
         // 回显服务端实际生效的显示列，方便核对预览用的行序列。
         displayColumns: displayColumns ?? undefined,
+        // 标题三行 + 40% 白条带 + 附言三行的完整版面：预览照这份画，
+        // 与成片 / 安全区审计同一份数值（见 titleLayout.ts）。
+        titleLayout,
+        // 预览画条带 / 附言要用的常量（配色、留白、间距），同样来自共享模块。
+        titlePreview: titleLayoutModule
+          ? {
+              band: titleLayoutModule.TITLE_COLORS.band,
+              postscriptHalo: titleLayoutModule.TITLE_COLORS.postscriptHalo,
+              sidePadding: titleLayoutModule.TITLE_SIDE_PADDING,
+              postscriptSidePadding:
+                titleLayoutModule.POSTSCRIPT_SIDE_PADDING,
+              // 用户框里填的实际间距（已由 resolveTitleLayout 规整），不是写死的
+              // 默认常量：预览的附言位置才会和成片、安全区审计完全一致。
+              postscriptGap: titleLayout.postscriptGap,
+              // 条带上下内边距：预览第一行从「条带顶 + padding」起画，和渲染端
+              // flex 垂直居中一致（三行整体在条带里居中，两侧留白相等）。
+              bandPaddingY: titleLayoutModule.TITLE_BAND_PADDING_Y,
+              canvasWidth: titleLayoutModule.TITLE_CANVAS_WIDTH,
+            }
+          : null,
         // The full province list (id + 英文名 + 泰文名) feeds the 府 ID picker and
         // the name columns in the UI, so none of the three is ever typed from
         // memory, and choosing any one of them fills the other two.
@@ -1252,8 +1310,21 @@ const server = http.createServer(async (req, res) => {
             labelAnchorY: labelLayout.anchorY,
           }
         : viewport;
+      // 标题三行 + 附言三行：与预览同源，规整后写进 render props 与 timeline，
+      // 同时把真实条带 / 附言高度交给安全区审计。
+      const titleLayout = titleLayoutModule
+        ? titleLayoutModule.resolveTitleLayout({
+            titleLines: body.titleLines,
+            titleSubColor: body.titleSubColor,
+            postscript: body.postscript,
+            postscriptGap: body.postscriptGap,
+            title: body.title,
+            subtitle: body.subtitle,
+          })
+        : null;
       const safeAreaAudit = auditSafeArea(safeArea, labelViewport, {
         labelOffsets: body.labelOffsets,
+        titleLayout,
       });
       // 4 分运镜：与 /api/framing/preview 完全同源的分区框与比例规整。
       const quad = resolveQuadCamera(body, safeArea);
@@ -1487,6 +1558,20 @@ const server = http.createServer(async (req, res) => {
 
       const timeline = {
         title: body.title,
+        // 标题三行 + 附言三行：回查这次成片实际用的文案与次级颜色。
+        titleLines: titleLayoutModule
+          ? titleLayoutModule.normalizeTitleLines(
+              body.titleLines,
+              body.title,
+              body.subtitle,
+            )
+          : undefined,
+        titleSubColor: titleLayout?.subColor ?? undefined,
+        postscript: titleLayoutModule
+          ? titleLayoutModule.normalizePostscript(body.postscript)
+          : undefined,
+        // 附言与标题的间距（px）：回查这次成片实际生效的值。
+        postscriptGap: titleLayout?.postscriptGap ?? undefined,
         outputName,
         fps,
         width,
@@ -1621,6 +1706,21 @@ const server = http.createServer(async (req, res) => {
         project: {
           title: String(body.title || ""),
           subtitle: "",
+          // 标题三行 + 附言三行：与预览同一份输入，渲染端 resolveTitleLayout
+          // 规整；空行不占位，三行全空则不画条带。次级颜色由颜色框决定。
+          titleLines: titleLayoutModule
+            ? titleLayoutModule.normalizeTitleLines(
+                body.titleLines,
+                body.title,
+                body.subtitle,
+              )
+            : undefined,
+          titleSubColor: titleLayout?.subColor ?? undefined,
+          postscript: titleLayoutModule
+            ? titleLayoutModule.normalizePostscript(body.postscript)
+            : undefined,
+          // 附言与标题的间距（px）：渲染端 resolveTitleLayout 按它排附言。
+          postscriptGap: titleLayout?.postscriptGap ?? undefined,
           // 项目级单位只作兜底：网页表格里每行自定义的单位在 rankings 里，
           // 由 ThailandMap 优先取用。外部 API 只传顶层 unit 时仍然生效。
           unit: String(body.unit ?? ""),

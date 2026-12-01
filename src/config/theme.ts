@@ -9,9 +9,10 @@ export const theme = {
   background: '#2FA9E1',
   backgroundGlow: '#43B4E8',
 
-  /* 陆地：未上榜府 + 府界 */
+  /* 陆地：未上榜府 + 府界。2026-12-01 府界由 #8C9BA5 调淡为 #C7D3DB，
+     上榜府白色描边 / 当前讲解府橙色描边保持不变（它们本来就不深）。 */
   provinceBase: '#FFFFFF',
-  provinceBorder: '#8C9BA5',
+  provinceBorder: '#C7D3DB',
 
   /* 上榜府：单一橙色系的名次梯度，**名次越靠前越深**（1 最深 → 5 最浅）。
      同一色相（约 h=20°）只走明度，所以五个府看起来是同一套颜色的深浅，
@@ -25,6 +26,13 @@ export const theme = {
 
   /* 文字与强调色 */
   text: '#203027',
+  /**
+   * 排名读数专用墨色：2026-12-01 起由深墨绿改为深蓝 #123B67，与标题同色系。
+   * 只作用于府上方读数（成片 ThailandMap + 预览 labelStyle.ink），
+   * header / footer 等其它文字不受影响。白色 halo 描边仍保留，保证在
+   * 橙色上榜府 / 白色陆地 / 蓝色海面上都可读。
+   */
+  readoutInk: '#123B67',
   mutedText: '#5E6E78',
   accent: '#E0661A',
   /** 强调色的文字版（在浅色面板上对比更足）。 */

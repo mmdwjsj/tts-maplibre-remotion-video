@@ -58,6 +58,28 @@ import {
   resolveViewport,
 } from '../../src/framing/resolveViewport.ts';
 import {loadSafeAreaConfig} from './load-safe-area-config.mjs';
+import {
+  TITLE_CANVAS_WIDTH,
+  TITLE_COLORS,
+  TITLE_UNIFORM_FONT,
+  TITLE_BASE_FONT,
+  TITLE_FONT_WEIGHTS,
+  TITLE_LINE_HEIGHT_RATIO,
+  TITLE_SIDE_PADDING,
+  TITLE_BAND_PADDING_Y,
+  TITLE_MIN_FONT,
+  POSTSCRIPT_BASE_FONT,
+  POSTSCRIPT_GAP,
+  POSTSCRIPT_GAP_MIN,
+  POSTSCRIPT_GAP_MAX,
+  normalizePostscriptGap,
+  normalizeSubColor,
+  normalizeTitleLines,
+  normalizePostscript,
+  estimateTextEm,
+  fitFontSize,
+  resolveTitleLayout,
+} from '../../src/video/layout/titleLayout.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const configPath = path.join(root, 'src', 'config', 'safe-area.config.json');
@@ -1738,4 +1760,281 @@ test('显示列：anchorY 在成片 / 预览 / 安全区审计三处同源', () 
   assert.ok(/lineCentreY/.test(placementSource), '要有行视觉中心公式');
   assert.ok(!/LABEL_NAME_CENTER_Y \+ \(box\.height/.test(placementSource),
     '旧的块几何中心公式必须移除');
+});
+
+/* -------------------------------------------------------------------------- *
+ * 视频标题三行 / 40% 白条带 / 附言三行（2026-12-01）
+ * -------------------------------------------------------------------------- */
+
+test('标题：三行样式 / 配色 / 字号常量符合拍板口径', () => {
+  assert.equal(TITLE_COLORS.head, '#123B67', '头深蓝');
+  assert.equal(TITLE_COLORS.core, '#123B67', '核心深蓝');
+  assert.equal(TITLE_COLORS.sub, '#F28C28', '次级橙');
+  assert.equal(TITLE_COLORS.postscript, '#123B67', '附言深蓝');
+  assert.equal(TITLE_COLORS.band, 'rgba(255, 255, 255, 0.4)', '条带 40% 白');
+  assert.deepEqual(TITLE_FONT_WEIGHTS, {head: 700, core: 700, sub: 800});
+  assert.equal(TITLE_BASE_FONT.head, TITLE_UNIFORM_FONT, '头行统一字号');
+  assert.equal(TITLE_BASE_FONT.core, TITLE_UNIFORM_FONT, '核心行统一字号');
+  assert.equal(TITLE_BASE_FONT.sub, TITLE_UNIFORM_FONT, '次级行统一字号（不再比核心小）');
+  assert.equal(TITLE_UNIFORM_FONT, 68, '统一到原来核心的字号');
+  assert.equal(TITLE_CANVAS_WIDTH, 1080, '条带宽 = 整个屏幕宽');
+  assert.equal(theme.readoutInk, '#123B67', '排名读数改深蓝');
+  assert.equal(theme.provinceBorder, '#C7D3DB', '府界灰线调淡');
+});
+
+test('标题：空行不占位，三行全空不画条带', () => {
+  const full = resolveTitleLayout({
+    titleLines: {head: 'หัว', core: 'แกน', sub: 'รอง'},
+    postscript: ['数据来源', '', '2026'],
+  });
+  assert.deepEqual(full.lines.map((l) => l.key), ['head', 'core', 'sub']);
+  assert.equal(full.postscript.length, 2, '附言空行不占位');
+  assert.ok(full.bandHeight > 0);
+  assert.ok(full.totalHeight > full.bandHeight, '附言在条带下方另计高度');
+
+  const empty = resolveTitleLayout({
+    titleLines: {head: '', core: '  ', sub: ''},
+    postscript: ['', '', ''],
+  });
+  assert.equal(empty.lines.length, 0);
+  assert.equal(empty.bandHeight, 0, '三行全空不画条带');
+  assert.equal(empty.postscript.length, 0);
+  assert.equal(empty.totalHeight, 0);
+});
+
+test('标题：只留核心 / 只留附言时行数与条带高度正确', () => {
+  const onlyCore = resolveTitleLayout({titleLines: {head: '', core: 'ABC', sub: ''}});
+  assert.deepEqual(onlyCore.lines.map((l) => l.key), ['core']);
+  assert.equal(
+    onlyCore.bandHeight,
+    Math.round(TITLE_BASE_FONT.core * TITLE_LINE_HEIGHT_RATIO) + 2 * TITLE_BAND_PADDING_Y,
+  );
+  assert.equal(onlyCore.totalHeight, onlyCore.bandHeight, '没有附言时总高 = 条带高');
+
+  const onlyPs = resolveTitleLayout({
+    titleLines: {head: '', core: '', sub: ''},
+    postscript: ['数据来源'],
+  });
+  assert.equal(onlyPs.bandHeight, 0);
+  assert.equal(onlyPs.lines.length, 0);
+  assert.equal(onlyPs.postscript.length, 1);
+  assert.ok(onlyPs.totalHeight > POSTSCRIPT_GAP, '只有附言时仍占高度');
+});
+
+test('标题：与标题间隔距离可配置，默认 50 且联动总高', () => {
+  // 规整：空白 / 非法 / 缺省都回落默认 50，number 与数字字符串等价。
+  assert.equal(POSTSCRIPT_GAP, 50, '网页默认 50px');
+  assert.equal(normalizePostscriptGap(undefined), 50);
+  assert.equal(normalizePostscriptGap(''), 50);
+  assert.equal(normalizePostscriptGap('   '), 50);
+  assert.equal(normalizePostscriptGap('abc'), 50);
+  assert.equal(normalizePostscriptGap(Number.NaN), 50);
+  assert.equal(normalizePostscriptGap(80), 80);
+  assert.equal(normalizePostscriptGap('80'), 80);
+  assert.equal(normalizePostscriptGap('42.6'), 43, '四舍五入取整');
+  assert.equal(normalizePostscriptGap(-20), POSTSCRIPT_GAP_MIN, '负值夹到 0');
+  assert.equal(normalizePostscriptGap(99999), POSTSCRIPT_GAP_MAX, '超大值夹到上限');
+
+  const base = {
+    titleLines: {head: '', core: 'ABC', sub: ''},
+    postscript: ['数据来源'],
+  };
+  const d50 = resolveTitleLayout(base);
+  const d120 = resolveTitleLayout({...base, postscriptGap: '120'});
+  assert.equal(d50.postscriptGap, 50, '缺省用默认 50');
+  assert.equal(d120.postscriptGap, 120, '请求值生效');
+  assert.equal(
+    d120.totalHeight - d50.totalHeight,
+    70,
+    '间距直接反映到整组总高（安全区审计也跟着变）',
+  );
+  // 附言全空时不占位，间距不影响总高。
+  const noPs = resolveTitleLayout({
+    titleLines: {head: '', core: 'ABC', sub: ''},
+    postscript: ['', '', ''],
+    postscriptGap: 300,
+  });
+  assert.equal(noPs.totalHeight, noPs.bandHeight, '没有附言时间距不计入总高');
+});
+
+test('标题：内容过长自动缩字号，保守 em 估宽保证缩后不超屏', () => {
+  const maxWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
+  assert.equal(
+    fitFontSize('ABC', TITLE_UNIFORM_FONT, maxWidth),
+    TITLE_UNIFORM_FONT,
+    '短文本用统一基础字号',
+  );
+  // 旧的「visualLength×0.6」双重折扣只有真实字宽的一半，长标题被判成放得下
+  // 而不缩、最后被 overflow 裁掉 —— 「自动缩小没实现」的根因。新的单一 em
+  // 估算按字符类别取偏保守上限，缩完一定装得下。
+  const longText = 'A'.repeat(40);
+  const long = fitFontSize(longText, TITLE_UNIFORM_FONT, maxWidth);
+  assert.ok(long < TITLE_UNIFORM_FONT, '长文本要缩小');
+  assert.ok(
+    estimateTextEm(longText) * long <= maxWidth,
+    '缩后估宽不超可用宽度（字不会被裁）',
+  );
+  // 估宽必须比旧的双重折扣更保守，否则长标题又会漏缩。
+  assert.ok(
+    estimateTextEm('A'.repeat(30)) > 30 * 0.55 * 0.6,
+    'em 估算要大于旧双重折扣口径',
+  );
+  const huge = fitFontSize('A'.repeat(400), TITLE_UNIFORM_FONT, maxWidth);
+  assert.equal(huge, TITLE_MIN_FONT, '极长文本封顶在缩字下限，靠 overflow 兜底');
+  const layout = resolveTitleLayout({titleLines: {core: longText}});
+  assert.ok(layout.lines[0].fontSize < TITLE_UNIFORM_FONT, '完整版面也用缩小后的字号');
+  assert.ok(
+    estimateTextEm(longText) * layout.lines[0].fontSize <= maxWidth,
+    '完整版面缩后也不超屏',
+  );
+});
+
+test('标题：三行字号严格一致，最长行决定整组一起缩小', () => {
+  const maxWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
+  // 三行都短：三行都用统一基础字号，头 / 核心 / 次级完全等大。
+  const short = resolveTitleLayout({
+    titleLines: {head: 'DATA', core: 'THAILAND', sub: 'TOP 5'},
+  });
+  assert.equal(short.lines.length, 3);
+  assert.deepEqual(
+    short.lines.map((l) => l.fontSize),
+    [TITLE_UNIFORM_FONT, TITLE_UNIFORM_FONT, TITLE_UNIFORM_FONT],
+    '三行严格等大（修「第三行 TOP 比第二行小」）',
+  );
+  assert.equal(
+    new Set(short.lines.map((l) => l.lineHeight)).size,
+    1,
+    '三行行高也一致',
+  );
+
+  // 核心行超长：整组取最小可容字号，三行仍严格等大且都不超屏。
+  const longCore = 'A'.repeat(50);
+  const mixed = resolveTitleLayout({
+    titleLines: {head: 'H', core: longCore, sub: 'TOP'},
+  });
+  const sizes = mixed.lines.map((l) => l.fontSize);
+  assert.equal(new Set(sizes).size, 1, '跨行长文本也不能出现一行大一行小');
+  assert.ok(sizes[0] < TITLE_UNIFORM_FONT, '最长行触发整组缩小');
+  const fitted = fitFontSize(longCore, TITLE_UNIFORM_FONT, maxWidth);
+  assert.equal(sizes[0], fitted, '整组字号 = 最长行的 fit 结果');
+  assert.ok(estimateTextEm(longCore) * sizes[0] <= maxWidth, '最长行缩后不超屏');
+
+  // 次级行超长同理：不会再有「次级天生比核心小」的问题。
+  const longSub = resolveTitleLayout({
+    titleLines: {head: '', core: 'CORE', sub: 'B'.repeat(45)},
+  });
+  assert.equal(new Set(longSub.lines.map((l) => l.fontSize)).size, 1);
+  assert.ok(longSub.lines.every((l) => l.fontSize < TITLE_UNIFORM_FONT));
+});
+
+test('标题：次级颜色可自调，非法值回落橙；旧 title/subtitle 兼容', () => {
+  assert.equal(normalizeSubColor('#00AAFF'), '#00AAFF');
+  assert.equal(normalizeSubColor('#abc'), '#abc');
+  assert.equal(normalizeSubColor('not-a-color'), TITLE_COLORS.sub);
+  assert.equal(normalizeSubColor(null), TITLE_COLORS.sub);
+  const themed = resolveTitleLayout({titleLines: {sub: 'X'}, titleSubColor: '#00AAFF'});
+  assert.equal(themed.subColor, '#00AAFF');
+  assert.equal(themed.lines.find((l) => l.key === 'sub').color, '#00AAFF');
+  assert.deepEqual(
+    normalizeTitleLines(undefined, 'OLD TITLE', 'OLD SUB'),
+    {head: undefined, core: 'OLD TITLE', sub: 'OLD SUB'},
+    '完全没给三行时旧单标题落核心、subtitle 落次级',
+  );
+  const legacy = resolveTitleLayout({title: 'OLD TITLE', subtitle: 'OLD SUB'});
+  assert.deepEqual(legacy.lines.map((l) => l.key), ['core', 'sub']);
+});
+
+test('标题：附言三行过滤空行、支持数组与对象、最多三行', () => {
+  assert.deepEqual(normalizePostscript(['A', '', '  ', 'B', 'C']), ['A']);
+  assert.deepEqual(normalizePostscript(['A', 'B', 'C', 'D']), ['A', 'B', 'C']);
+  assert.deepEqual(normalizePostscript({line1: 'A', line2: '', line3: 'B'}), ['A', 'B']);
+  assert.deepEqual(normalizePostscript(null), []);
+  const layout = resolveTitleLayout({postscript: ['数据来源', '', '2026-12-01']});
+  assert.equal(layout.postscript.length, 2);
+  assert.equal(layout.postscript[0].fontSize, POSTSCRIPT_BASE_FONT);
+});
+
+test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const server = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const video = fs.readFileSync(
+    path.join(root, 'src', 'video', 'ThailandRankingVideo.tsx'), 'utf8',
+  );
+  const map = fs.readFileSync(
+    path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'), 'utf8',
+  );
+  const fonts = fs.readFileSync(path.join(root, 'src', 'video', 'fonts.ts'), 'utf8');
+  const placement = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'titleLayout.ts'), 'utf8',
+  );
+
+  // 网页：三行标题 + 颜色框 + 附言三输入框 + 状态持久化 + 两个请求都带字段。
+  for (const id of [
+    'titleHead', 'titleCore', 'titleSub', 'titleSubColor',
+    'postscript1', 'postscript2', 'postscript3', 'postscriptGap',
+  ]) {
+    assert.ok(new RegExp(`id="${id}"`).test(html), `缺少 #${id}`);
+  }
+  assert.ok(/TITLE_SETTINGS_KEY/.test(html), '勾选要跨刷新保留');
+  assert.equal(
+    (html.match(/\.\.\.titleState\(\)/g) || []).length,
+    2,
+    '预览与生成两个请求都要带标题字段',
+  );
+  assert.ok(/titleLayout,/.test(html) && /titlePreview,/.test(html), '预览要消费服务端下发的版面');
+  assert.ok(/const titleSvg = /.test(html), '预览要按版面画条带/三行/附言');
+  assert.ok(/@font-face[\s\S]{0,220}Kanit-Bold\.ttf/.test(html), '预览页要加载 Kanit');
+  assert.ok(/stroke: #c7d3db/.test(html), '预览府界与 theme 同源');
+  assert.ok(/fill="rgb\(\$\{c\.slice/.test(html),
+    '白条带 fill 必须是合法的 rgb(...) 颜色（不能写成 255,255,255）');
+
+  // 共享模块：唯一一份排版定义。
+  assert.ok(/export const resolveTitleLayout/.test(placement));
+  assert.ok(/export const fitFontSize/.test(placement));
+  assert.ok(/TITLE_UNIFORM_FONT/.test(placement), '统一基础字号常量');
+  assert.ok(/uniformFontSize/.test(placement), '整组统一字号（三行等大）');
+  assert.ok(/estimateTextEm/.test(placement), '保守 em 估宽（修双重折扣漏缩）');
+  assert.ok(!/export const TITLE_CHAR_WIDTH/.test(placement), '旧的双重折扣系数不再导出');
+  assert.ok(!/export const visualLength/.test(placement), '旧的视觉长度折算不再导出');
+  assert.ok(!/length \* TITLE_CHAR_WIDTH \* base/.test(placement), '旧的双重折扣公式必须移除');
+  assert.ok(/Math\.min\(/.test(placement) && /presentKeys\.map/.test(placement),
+    '整组字号取各行 fit 的最小值');
+  assert.ok(/bandPaddingY/.test(server), '服务端下发条带内边距');
+  assert.ok(/preview\.bandPaddingY/.test(html), '预览按内边距垂直居中');
+
+  // 渲染端：三行 + 条带 + 附言 + 字体 + 读数深蓝。
+  assert.ok(/resolveTitleLayout\(\{/.test(video));
+  assert.ok(/TITLE_COLORS\.band/.test(video), '成片要有 40% 白条带');
+  assert.ok(/titleLayout\.postscript\.map/.test(video), '成片要有附言三行');
+  assert.ok(/import "\.\/fonts"/.test(video), '成片要加载 Kanit');
+  assert.ok(/staticFile\(file\)/.test(fonts), '字体走 Remotion staticFile');
+  assert.ok(/theme\.readoutInk/.test(map), '成片读数改深蓝');
+
+  // 服务端：预览下发、生成写 props/timeline、审计按真实高度。
+  assert.ok(/titleLayoutModule = await import/.test(server), '服务端加载共享模块');
+  assert.ok(/titlePreview: titleLayoutModule/.test(server), '预览下发条带配色常量');
+  assert.ok((server.match(/normalizeTitleLines\(/g) || []).length >= 2,
+    'timeline 与 renderProps 都要规整标题三行');
+  assert.ok(/titleSubColor: titleLayout\?\.subColor/.test(server), '次级颜色写进产物');
+  assert.ok(/titleTopY \+ titleLayout\.totalHeight/.test(server),
+    '安全区审计按真实条带/附言高度');
+  assert.ok(/postscript: titleLayoutModule/.test(server), '附言写进产物');
+  // 「与标题间隔距离」：网页输入框 → 两个请求 → 共享模块规整 → 预览 / 产物 /
+  // 安全区审计 / 成片，全链路同源。
+  assert.ok(/id="postscriptGap"/.test(html), '网页有「与标题间隔距离」输入框');
+  assert.ok(/postscriptGap:.*#postscriptGap/.test(html),
+    '预览与生成请求都带上间距');
+  assert.ok((server.match(/postscriptGap: body\.postscriptGap/g) || []).length >= 2,
+    '预览与生成的 resolveTitleLayout 都消费间距');
+  assert.ok(/postscriptGap: titleLayout\.postscriptGap/.test(server),
+    '预览下发规整后实际生效的间距（不是写死常量）');
+  assert.ok(/postscriptGap: titleLayout\?\.postscriptGap/.test(server),
+    'timeline 与 renderProps 写入间距');
+  assert.ok(/paddingTop: titleLayout\.postscriptGap/.test(video),
+    '成片附言按可配置间距排布');
+  assert.ok(/postscriptGap: project\.postscriptGap/.test(video),
+    '渲染端把项目参数交给 resolveTitleLayout');
+  assert.ok(/export const normalizePostscriptGap/.test(placement),
+    '共享模块提供间距规整');
+  assert.ok(/"\.ttf": "font\/ttf"/.test(server), '字体静态路由有正确 MIME');
 });
