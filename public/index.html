@@ -190,6 +190,61 @@
       border: 0;
     }
 
+    /* 「显示列」多选下拉：按钮 + 复选框面板，点面板外部收起。 */
+    .column-picker {
+      position: relative;
+      flex: 0 0 auto;
+    }
+
+    .column-picker .picker-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .picker-panel {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      z-index: 20;
+      min-width: 108px;
+      padding: 6px;
+      background: #0c2027;
+      border: 1px solid #2a5156;
+      border-radius: 6px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .picker-panel[hidden] {
+      display: none;
+    }
+
+    .picker-panel label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      color: #e8f5f3;
+      font-size: 12px;
+      white-space: nowrap;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+
+    .picker-panel label:hover {
+      background: #14333b;
+    }
+
+    /* 覆盖全局 input { width: 100% }，复选框只占自身尺寸。 */
+    .picker-panel input[type="checkbox"] {
+      width: auto;
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      accent-color: #f28c28;
+    }
+
     button:disabled {
       opacity: 0.5;
       cursor: not-allowed;
@@ -1177,6 +1232,26 @@
         </label>
 
         <button id="sample" type="button">加载示例</button>
+
+        <!-- 显示列：读数除固定的 NO.xx 外还要画哪几行。勾选状态同时进预览
+             请求与生成请求，预览与成片永远看同一份行序列。 -->
+        <div class="column-picker" id="displayColumnPicker">
+          <button
+            type="button"
+            class="picker-toggle"
+            id="displayColumnToggle"
+            aria-expanded="false"
+            aria-controls="displayColumnPanel"
+          >
+            显示列 <span aria-hidden="true">▾</span>
+          </button>
+          <div class="picker-panel" id="displayColumnPanel" hidden>
+            <label><input type="checkbox" data-display-column="provinceTh" checked /> 泰文名</label>
+            <label><input type="checkbox" data-display-column="provinceEn" /> 英文名</label>
+            <label><input type="checkbox" data-display-column="value" checked /> 数值</label>
+            <label><input type="checkbox" data-display-column="unit" checked /> 单位</label>
+          </div>
+        </div>
       </div>
 
       <datalist id="provinceEnOptions"></datalist>
@@ -1635,7 +1710,7 @@
         provinceEn: "Bangkok",
         provinceTh: "กรุงเทพมหานคร",
         value: 12500,
-        unit: "คะแนน",
+        unit: "ประชากร",
       },
       {
         rank: 2,
@@ -1643,7 +1718,7 @@
         provinceEn: "Chiang Mai",
         provinceTh: "เชียงใหม่",
         value: 9800,
-        unit: "คะแนน",
+        unit: "ประชากร",
       },
       {
         rank: 3,
@@ -1651,7 +1726,7 @@
         provinceEn: "Chon Buri",
         provinceTh: "ชลบุรี",
         value: 8600,
-        unit: "คะแนน",
+        unit: "ประชากร",
       },
     ];
 
@@ -2318,6 +2393,68 @@
         /* 隐私模式写不进去：本次会话仍生效 */
       }
     };
+
+    /* ------------------------------------------------------------------ *
+     * 显示列：四个复选框决定读数画哪几行（NO.xx 排名编号固定不动）。
+     * 默认 = 泰文名 / 数值 / 单位，也就是改动前的三行版面。
+     * ------------------------------------------------------------------ */
+    const DISPLAY_COLUMNS_KEY = "thailand-ranking.display-columns.v1";
+    const DISPLAY_COLUMN_DEFAULTS = {
+      provinceTh: true,
+      provinceEn: false,
+      value: true,
+      unit: true,
+    };
+
+    const normalizeDisplayColumns = (raw) => {
+      const out = {};
+      for (const [key, fallback] of Object.entries(DISPLAY_COLUMN_DEFAULTS)) {
+        out[key] = typeof raw?.[key] === "boolean" ? raw[key] : fallback;
+      }
+      return out;
+    };
+
+    let displayColumns = (() => {
+      try {
+        return normalizeDisplayColumns(
+          JSON.parse(readStored(DISPLAY_COLUMNS_KEY, "null")),
+        );
+      } catch {
+        return { ...DISPLAY_COLUMN_DEFAULTS };
+      }
+    })();
+
+    /** 预览与生成请求共用的一组显示列开关。 */
+    const displayColumnsState = () => ({ ...displayColumns });
+
+    Array.from(document.querySelectorAll("[data-display-column]")).forEach(
+      (input) => {
+        const key = input.dataset.displayColumn;
+        input.checked = displayColumns[key] === true;
+        input.addEventListener("change", () => {
+          displayColumns[key] = input.checked;
+          writeStored(DISPLAY_COLUMNS_KEY, JSON.stringify(displayColumns));
+          // 读数行数变了，文字块高度与落位都要重算，重新拉一次预览。
+          scheduleFramingPreview();
+        });
+      },
+    );
+
+    const columnToggle = $("#displayColumnToggle");
+    const columnPanel = $("#displayColumnPanel");
+    columnToggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const open = columnPanel.hidden;
+      columnPanel.hidden = !open;
+      columnToggle.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", (event) => {
+      if (!$("#displayColumnPicker").contains(event.target)) {
+        columnPanel.hidden = true;
+        columnToggle.setAttribute("aria-expanded", "false");
+      }
+    });
+
     const sanitizeStoredRects = (raw) => {
       if (!Array.isArray(raw) || raw.length !== 4) return null;
       const out = raw.map((r) => {
@@ -2547,11 +2684,12 @@
         })
         .join("");
 
-      // 排名读数：三行文字（NO. / 泰文府名 / 数值）画在府上，和服务端落位、
-      // 字号、行距完全同源 —— 矩形来自 `placeLabel`，字号/基线来自
-      // `labelStyle`，所以网页上看到的版面就是 MP4 里的版面。
+      // 排名读数：按「显示列」决定的若干行（默认 NO. / 泰文府名 / 数值）
+      // 画在府上，和服务端落位、字号、行距完全同源 —— 矩形来自 `placeLabel`，
+      // 每行的 dy / size 来自服务端下发的 `text.lines`，所以网页上看到的
+      // 版面就是 MP4 里的版面。
       // 4 分运镜的全图编辑视图里府很小，读数按服务端给的倍数缩小；字号、
-      // 行距基线、白描边一起缩，三行仍保持同一套版面。
+      // 行距基线、白描边一起缩，仍保持同一套版面。
       const scaledLabelStyle = (style, factor, opts = {}) => {
         if (!style) return style;
         const scaleValue = (record) =>
@@ -2563,6 +2701,9 @@
           );
         return {
           ...style,
+          // 动态行的 dy / size 用这个倍数缩；旧的 font / baseline 也照缩，
+          // 兼容回退路径与三行标尺。
+          scale: factor,
           font: scaleValue(style.font),
           baseline: scaleValue(style.baseline),
           haloWidth: +(Number(style.haloWidth) * factor).toFixed(2),
@@ -2586,11 +2727,22 @@
             const transform = manual
               ? ` transform="translate(${manual.dx} ${manual.dy})"`
               : "";
-            const lines = [
-              { value: text.rank, dy: style.baseline.rank, size: style.font.rank, spacing: 2 },
-              { value: text.name, dy: style.baseline.name, size: style.font.name, spacing: 0 },
-              { value: text.value, dy: style.baseline.value, size: style.font.value, spacing: 0 },
-            ];
+            const scale = Number(style.scale) || 1;
+            // 服务端按显示列下发的动态行：取消的列根本不在数组里，也就不占
+            // 空行。dy / size 来自共享标尺，4 分运镜全图视图整体缩小。
+            // 老接口没带 lines 时回落到历史三行，不会白屏。
+            const lines = Array.isArray(text.lines) && text.lines.length
+              ? text.lines.map((line) => ({
+                  value: line.value,
+                  dy: Number(line.dy) * scale,
+                  size: Number(line.size) * scale,
+                  spacing: Number(line.spacing) || 0,
+                }))
+              : [
+                  { value: text.rank, dy: style.baseline.rank, size: style.font.rank, spacing: 2 },
+                  { value: text.name, dy: style.baseline.name, size: style.font.name, spacing: 0 },
+                  { value: text.value, dy: style.baseline.value, size: style.font.value, spacing: 0 },
+                ];
             return (
               `<g class="rank-label" data-province="${escapeHtml(id)}"${
                 style.static ? ' pointer-events="none"' : ""
@@ -2713,6 +2865,8 @@
             coreMargins: coreMarginsState(),
             // 4 分运镜：运镜类型、分区比例、4 个虚线框（与成片同一份）。
             ...quadState(),
+            // 显示列：预览读数按这组开关画，成片用同一份。
+            displayColumns: displayColumnsState(),
             // 预览图里拖出来的读数偏移：审计按这份实际版面检查重叠。
             labelOffsets,
           }),
@@ -3712,6 +3866,8 @@
           // 预览图里手动拖过的读数位移，成片按同一份偏移渲染。
           labelOffsets,
           rankings: data,
+          // 显示列：成片读数与预览完全同源。
+          displayColumns: displayColumnsState(),
         };
 
         $("#outputName").value = payload.outputName;

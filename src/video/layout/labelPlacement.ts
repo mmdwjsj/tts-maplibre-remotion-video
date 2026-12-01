@@ -1,11 +1,17 @@
 /**
  * 排名标签的落位算法。
  *
- * 2026-11-08：标签是不带卡片的**三行纯文字**（RANK / 府名 / 数值），压在排名府
- * 身上。唯一的定位铁律是：**第二行（泰文府名）的视觉中心 = 府的中心**。
- * 水平方向三行都用 `text-anchor: middle`，块的水平中点就是府包围盒中点；
- * 垂直方向把块顶放在 `府中心 − 名字中心在块内的偏移`，于是泰文名那一行的
- * 正中正好压住府中心，块自然上下对称地跨在府身上 —— 不论府高多少。
+ * 2026-11-08：标签是不带卡片的纯文字，压在排名府身上；默认三行
+ * （NO. / 泰文府名 / 数值）。2026-12-01 起「显示列」可追加英文名成第四行、
+ * 也可取消任意可选行，行序列与文字块尺寸由 `resolveLabelLayout` 统一给出。
+ * 唯一的定位铁律是：**名字那一行的视觉中心 = 府的中心**（加显示列之前的
+ * 老逻辑：默认三行即「第二行泰文府名的视觉中心 = 府中心」）。显示列是多选、
+ * 内容行数会变，`resolveLabelLayout` 按当前实际显示的行给出锚点：优先让
+ * 「名字」（泰文名 / 英文名，都勾则取整体中心）压在府中心，名字一个都没勾时
+ * 顺位让「数值行」压在府中心，只剩编号时落在编号行。对齐的是**内容里最有
+ * 辨识度的那一行**，不是文字块的几何中心 —— 行紧凑上移后块中心会落在行间
+ * 空白，读数看起来就不在府中间。默认三行锚点仍是 47.55px，与历史逐像素一致。
+ * 水平方向所有行都用 `text-anchor: middle`，块的水平中点就是府包围盒中点。
  *
  * 早期版本用的是「文字块底边贴府中心线」（整块占住府上半部），小府（曼谷
  * 83×56px）装不下 102px 高的三行时会退化成「从府内上沿起排」，整块被推到府
@@ -33,22 +39,22 @@
 export type LabelRect = {x0: number; y0: number; x1: number; y1: number};
 
 /* -------------------------------------------------------------------------- *
- * 三行读数的排版标尺（设计画布像素）
+ * 排版标尺（设计画布像素；默认三行，四行时按 LINE_STEP 追加）
  *
  * 这是**唯一**一份字号/基线定义：渲染端 `ThailandMap`、安全区审计、以及网页
  * 预览图都从这里取值（预览通过 `/api/framing/preview` 的 `labelStyle` 拿到同一
  * 组数字），所以预览和成片不会出现「字号不一样」「行距不一样」。
  * -------------------------------------------------------------------------- */
 
-/** 字号：NO. 行 / 府名行 / 数值行。 */
-export const LABEL_FONT_SIZE = {rank: 18, name: 27, value: 20} as const;
-/** 三行基线（相对文字块顶部）：行间距按**字形空隙**调，不是按基线等差。 */
+/** 字号：NO. 行 / 泰文府名行 / 英文名行 / 数值行。 */
+export const LABEL_FONT_SIZE = {rank: 18, name: 27, english: 20, value: 20} as const;
+/** 默认三行基线（相对文字块顶部）：行间距按**字形空隙**调，不是按基线等差。 */
 export const LABEL_BASELINE = {rank: 26, name: 57, value: 84} as const;
 /** 字形视觉中心相对基线的比例（约 0.35em，泰文与拉丁文都够用）。 */
 export const LABEL_CENTRE_RATIO = 0.35;
 /** 文字块底色描边（halo），压在府色或浅色地图上都可读。 */
 export const LABEL_HALO = {color: "#FFFFFF", width: 6} as const;
-/** 标签文字块的包围尺寸：三行文字的估算外框，用于边界判断与避让。 */
+/** 标签文字块的包围尺寸：默认三行；行数变化时见 resolveLabelLayout。 */
 export const LABEL_BOX = {width: 230, height: 92};
 /**
  * 第二行（府名）的视觉中心距文字块顶部的像素。
@@ -104,6 +110,14 @@ export type PlaceLabelInput = {
   /** 文字允许区域（中间核心区）。 */
   panelBounds: LabelRect;
   box?: {width: number; height: number};
+  /**
+   * 对齐锚点：**府中心到文字块顶部的距离**，其值等于「对齐目标行（名字行，
+   * 无名字则数值行）视觉中心」相对块顶的偏移。由 `resolveLabelLayout` 按当前
+   * 显示列给出，于是 `块顶 = 府中心 − anchorY` 让目标行中心正好压在府中心。
+   * 省略时回落到 `LABEL_NAME_CENTER_Y`（历史默认三行的泰文名行中心），旧调用
+   * 逐像素不变。
+   */
+  anchorY?: number;
   /** 右侧互动栏禁入区（已含额外间距）。null / 省略表示没有禁入区。 */
   keepOut?: LabelRect | null;
   /**
@@ -135,12 +149,14 @@ const rectOf = (x: number, y: number, width: number, height: number): LabelRect 
  * 计算文字块位置。
  *
  * 横向：府中心 = 文字块中心；靠边收进核心区；压到右侧互动栏时只做最小左移。
- * 纵向：块顶 = 府中心 − 府名行中心偏移，所以第二行府名的中心正好压在府中心。
+ * 纵向：块顶 = 府中心 − anchorY，而 anchorY 是目标行（名字 / 数值）视觉中心
+ * 相对块顶的偏移，所以该行中心正好压在府中心。
  */
 export const placeLabel = ({
   bounds,
   panelBounds,
   box = LABEL_BOX,
+  anchorY = LABEL_NAME_CENTER_Y,
   keepOut = null,
   occupied = [],
 }: PlaceLabelInput): LabelPlacement => {
@@ -155,12 +171,14 @@ export const placeLabel = ({
   const centredX = cx - width / 2;
   let x0 = clamp(centredX, minX, maxX);
 
-  // 纵向只有一条规则：第二行府名的中心 = 府的中心。
+  // 纵向只有一条规则：目标行（名字，无名字则数值行）的视觉中心 = 府的中心。
+  // anchorY 由 resolveLabelLayout 按当前显示列算出 = 目标行中心相对块顶的偏移，
+  // 默认三行时恰好等于 LABEL_NAME_CENTER_Y，即历史「泰文府名中心 = 府中心」。
   // 府再矮也不改基准（旧实现的「府太矮就贴府顶起排」会把 83×56px 的曼谷
   // 整块推到府中心以下、溢出到海面），只在核心区边界上做 clamp。
   const minY = panelBounds.y0;
   const maxY = Math.max(minY, panelBounds.y1 - height);
-  const anchoredY = cy - LABEL_NAME_CENTER_Y;
+  const anchoredY = cy - anchorY;
   const baseY = clamp(anchoredY, minY, maxY);
   let y0 = baseY;
 
@@ -176,9 +194,12 @@ export const placeLabel = ({
       candidates.add(clamp(rect.y1, minY, maxY));
     }
     let best: {y: number; overlap: number; shift: number} | null = null;
+    // 四行版面的文字块更高，让位上限跟着块高走；三行时仍等于
+    // MAX_AVOID_SHIFT_PX（92），默认落位一格都不变。
+    const maxShift = Math.max(MAX_AVOID_SHIFT_PX, height);
     for (const candidateY of candidates) {
       const shift = Math.abs(candidateY - baseY);
-      if (shift > MAX_AVOID_SHIFT_PX + 1e-9) continue;
+      if (shift > maxShift + 1e-9) continue;
       const panel = rectOf(x0, candidateY, width, height);
       const overlap = occupied.reduce((sum, rect) => sum + overlapArea(panel, rect), 0);
       if (
@@ -348,5 +369,165 @@ export const applyLabelOffset = (
       y1: rect.y1 + delta.dy,
     },
     manualOffset: delta,
+  };
+};
+
+/* -------------------------------------------------------------------------- *
+ * 显示列（1 / 排名数据 · 工具条）
+ *
+ * 读数最多四行：NO.xx（排名编号，永远在）/ 英文名 / 泰文名 / 数值+单位。
+ * 四个开关在 `normalizeDisplayColumns` 里规整，`resolveLabelLayout` 给出真正
+ * 要画的行与文字块高度，`buildLabelText` 给出每行文本 —— 渲染端、服务端预览
+ * 与安全区审计都调这三份纯函数，所以「预览看到的」和「MP4 里的」一字不差。
+ *
+ * 默认（泰文名 / 数值 / 单位）时行序列恰好是历史的三行，基线仍是
+ * 26 / 57 / 84、块高仍是 92px、锚点仍是 47.55px —— 即**默认成片逐帧不变**。
+ * 取消的列不占空行：剩下的行按 26 → 57 → 84 → 111 紧凑上移。
+ *
+ * 锚点 = **对齐目标行的视觉中心相对块顶的偏移**（行中心 = 基线 − 字号 × 0.35）：
+ * 优先「名字」行（泰文名 / 英文名都勾则取两行整体中心），名字一个都没勾时
+ * 顺位取「数值」行，只剩编号时取编号行。`块顶 = 府中心 − 锚点` 让目标行中心
+ * 压在府中心，默认三行精确回到 47.55px。不能对齐「文字块几何中心」：行紧凑
+ * 上移后块中心落在行间空白，只勾「数值」(2 行/65px) 时数值行会偏下约 16px
+ * —— 正是「数据不在排名府中间」的原因。
+ * -------------------------------------------------------------------------- */
+
+export type DisplayColumnKey = "provinceTh" | "provinceEn" | "value" | "unit";
+export type DisplayColumns = Record<DisplayColumnKey, boolean>;
+
+export const DEFAULT_DISPLAY_COLUMNS: DisplayColumns = {
+  provinceTh: true,
+  provinceEn: false,
+  value: true,
+  unit: true,
+};
+
+const DISPLAY_COLUMN_KEYS: DisplayColumnKey[] = [
+  "provinceTh",
+  "provinceEn",
+  "value",
+  "unit",
+];
+
+/** 缺省 / 非布尔值一律回落到默认；前端只上送勾选状态，服务端再规整一次。 */
+export const normalizeDisplayColumns = (raw: unknown): DisplayColumns => {
+  const source =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out = {} as DisplayColumns;
+  for (const key of DISPLAY_COLUMN_KEYS) {
+    out[key] =
+      typeof source[key] === "boolean"
+        ? (source[key] as boolean)
+        : DEFAULT_DISPLAY_COLUMNS[key];
+  }
+  return out;
+};
+
+export type LabelLineKey = "rank" | "provinceEn" | "provinceTh" | "value";
+export type LabelLine = {
+  key: LabelLineKey;
+  /** 相对文字块顶部的基线。 */
+  baseline: number;
+  fontSize: number;
+};
+export type LabelLayout = {
+  lines: LabelLine[];
+  /** 文字块包围尺寸：行数越多越高，交给 `placeLabel` 做边界与避让。 */
+  box: {width: number; height: number};
+  /** 对齐锚点：目标行（名字/数值）视觉中心到块顶的距离，保证该行压在府中心。 */
+  anchorY: number;
+};
+
+const LINE_STEP = LABEL_BASELINE.value - LABEL_BASELINE.name; // 27
+const LINE_BASELINES = [
+  LABEL_BASELINE.rank,
+  LABEL_BASELINE.name,
+  LABEL_BASELINE.value,
+  LABEL_BASELINE.value + LINE_STEP,
+];
+
+const fontSizeFor = (key: LabelLineKey): number => {
+  if (key === "rank") return LABEL_FONT_SIZE.rank;
+  if (key === "provinceTh") return LABEL_FONT_SIZE.name;
+  if (key === "provinceEn") return LABEL_FONT_SIZE.english;
+  return LABEL_FONT_SIZE.value;
+};
+
+/** 一行文字的视觉中心（相对块顶）：基线 − 字号 × 0.35，与 LABEL_NAME_CENTER_Y 同口径。 */
+const lineCentreY = (line: LabelLine): number =>
+  line.baseline - line.fontSize * LABEL_CENTRE_RATIO;
+
+/**
+ * 对齐锚点 = 「对齐目标行」的视觉中心相对块顶的偏移。目标行按优先级取：
+ * 名字行（泰文名 / 英文名，都显示则取两行整体中心） → 数值行 → 编号行。
+ * 这是加显示列之前「第二行泰文府名中心 = 府中心」的推广：把显示内容看成一个
+ * 整体，让最有辨识度的那部分压在府中心；`块顶 = 府中心 − 锚点` 于是成立。
+ * 绝不能用「文字块的几何中心」——紧凑上移后块中心落在行间空白，读数会偏。
+ */
+const resolveAnchorY = (lines: LabelLine[]): number => {
+  const names = lines.filter(
+    (line) => line.key === "provinceTh" || line.key === "provinceEn",
+  );
+  const values = lines.filter((line) => line.key === "value");
+  const ranks = lines.filter((line) => line.key === "rank");
+  const target = names.length ? names : values.length ? values : ranks;
+  const centres = target.map(lineCentreY);
+  return (Math.min(...centres) + Math.max(...centres)) / 2;
+};
+
+export const resolveLabelLayout = (
+  columns?: unknown,
+): LabelLayout => {
+  const c = normalizeDisplayColumns(columns);
+  const keys: LabelLineKey[] = ["rank"];
+  if (c.provinceEn) keys.push("provinceEn");
+  if (c.provinceTh) keys.push("provinceTh");
+  // 「数值」和「单位」共用第四行：任一勾选就画，都不勾则整行消失。
+  if (c.value || c.unit) keys.push("value");
+  const lines: LabelLine[] = keys.map((key, index) => ({
+    key,
+    baseline: LINE_BASELINES[index],
+    fontSize: fontSizeFor(key),
+  }));
+  const box = {
+    width: LABEL_BOX.width,
+    height: Math.max(38, LABEL_BOX.height + (lines.length - 3) * LINE_STEP),
+  };
+  // 默认三行时目标行恰是泰文名（基线 57 / 字号 27），中心 = 47.55 =
+  // LABEL_NAME_CENTER_Y，历史版面一格不动。
+  return {lines, box, anchorY: resolveAnchorY(lines)};
+};
+
+export type LabelTextRow = {
+  rank: number | string;
+  provinceEn?: string;
+  provinceTh?: string;
+  value?: number | string;
+  valueLabel?: string;
+  /** 行级单位；为空时才回退到项目级 `fallbackUnit`。 */
+  unit?: string;
+};
+
+/** 与渲染端 / 预览端同一口径拼出每行文本。 */
+export const buildLabelText = (
+  row: LabelTextRow,
+  columns: unknown,
+  fallbackUnit?: unknown,
+): Record<LabelLineKey, string> => {
+  const c = normalizeDisplayColumns(columns);
+  const valueText =
+    row.valueLabel ??
+    (Number.isFinite(Number(row.value))
+      ? Number(row.value).toLocaleString()
+      : String(row.value ?? ""));
+  const unitText = String(row.unit ?? fallbackUnit ?? "").trim();
+  const pieces: string[] = [];
+  if (c.value) pieces.push(String(valueText));
+  if (c.unit && unitText) pieces.push(unitText);
+  return {
+    rank: `NO.${String(row.rank).padStart(2, "0")}`,
+    provinceEn: String(row.provinceEn ?? "").trim(),
+    provinceTh: String(row.provinceTh ?? "").trim(),
+    value: pieces.join(" ").trim(),
   };
 };

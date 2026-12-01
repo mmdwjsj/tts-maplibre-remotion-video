@@ -40,11 +40,15 @@ import {
   LABEL_FONT_SIZE,
   LABEL_NAME_CENTER_Y,
   MAX_MANUAL_OFFSET_PX,
+  DEFAULT_DISPLAY_COLUMNS,
   applyLabelOffset,
+  buildLabelText,
   labelFitsBounds,
+  normalizeDisplayColumns,
   normalizeLabelOffset,
   normalizeLabelOffsetMap,
   placeLabel,
+  resolveLabelLayout,
 } from '../../src/video/layout/labelPlacement.ts';
 import {theme} from '../../src/config/theme.ts';
 import {
@@ -1311,9 +1315,13 @@ test('单位：每行自定义，UI / 预览 / 成片 / 校验四处同源', () 
     '生成 props 要透传项目级单位兜底',
   );
 
-  // 渲染端：同一口径拼成一行文本，预览与成片一字不差。
-  assert.ok(/datum\.unit \?\? project\.unit/.test(mapSource), '成片读数要用行级单位优先');
-  assert.ok(/valueLine/.test(mapSource), '数值与单位应拼成一行文本');
+  // 渲染端：与预览共用 `buildLabelText`（行级单位优先、项目级兜底），
+  // 不再自己拼一份，避免显示列的数值/单位开关两边口径分叉。
+  assert.ok(
+    /buildLabelText\(datum, project\.displayColumns, project\.unit\)/.test(mapSource),
+    '成片读数要用共享的拼接口径（行级单位优先）',
+  );
+  assert.ok(/lineText/.test(mapSource), '数值与单位应拼成一行文本');
 
   // zod 默认 strip 未声明字段：类型与 schema 不声明，导入 JSON 时单位会丢。
   assert.ok(/unit\?: string/.test(typesSource), 'RankingDatum 要声明行级单位');
@@ -1455,4 +1463,279 @@ test('生命周期：读数只在 [revealAt, hideAt) 显示，全部念完从 al
     ),
     'videoDuration = 旁白 + 空拍 + 片尾停留，空拍不能吃掉读数时间',
   );
+});
+
+/* -------------------------------------------------------------------------- *
+ * 显示列（1 / 排名数据 · 工具条）：四个开关 → 动态行序列
+ * -------------------------------------------------------------------------- */
+
+test('显示列：默认三列 = 历史三行版面（基线 / 字号 / 块高全不变）', () => {
+  const layout = resolveLabelLayout(null);
+  assert.deepEqual(layout.lines.map((line) => line.key), ['rank', 'provinceTh', 'value']);
+  assert.deepEqual(
+    layout.lines.map((line) => line.baseline),
+    [LABEL_BASELINE.rank, LABEL_BASELINE.name, LABEL_BASELINE.value],
+  );
+  assert.deepEqual(
+    layout.lines.map((line) => line.fontSize),
+    [LABEL_FONT_SIZE.rank, LABEL_FONT_SIZE.name, LABEL_FONT_SIZE.value],
+  );
+  assert.equal(layout.box.width, LABEL_BOX.width);
+  assert.equal(layout.box.height, LABEL_BOX.height);
+  assert.deepEqual(DEFAULT_DISPLAY_COLUMNS, {
+    provinceTh: true, provinceEn: false, value: true, unit: true,
+  });
+});
+
+test('显示列：全勾 = 四行，顺序 NO.xx / 英文名 / 泰文名 / 数值+单位', () => {
+  const layout = resolveLabelLayout({
+    provinceTh: true, provinceEn: true, value: true, unit: true,
+  });
+  assert.deepEqual(
+    layout.lines.map((line) => line.key),
+    ['rank', 'provinceEn', 'provinceTh', 'value'],
+  );
+  assert.deepEqual(
+    layout.lines.map((line) => line.baseline),
+    [26, 57, 84, 111],
+  );
+  assert.equal(layout.lines[1].fontSize, LABEL_FONT_SIZE.english);
+  assert.equal(
+    layout.box.height,
+    LABEL_BOX.height + (LABEL_BASELINE.value - LABEL_BASELINE.name),
+  );
+});
+
+test('显示列：取消的列不占空行，剩下的行紧凑上移', () => {
+  const onlyTh = resolveLabelLayout({
+    provinceTh: true, provinceEn: false, value: false, unit: false,
+  });
+  assert.deepEqual(onlyTh.lines.map((line) => line.key), ['rank', 'provinceTh']);
+  assert.deepEqual(onlyTh.lines.map((line) => line.baseline), [26, 57]);
+  assert.equal(onlyTh.box.height, LABEL_BOX.height - 27);
+
+  const onlyEn = resolveLabelLayout({
+    provinceTh: false, provinceEn: true, value: false, unit: false,
+  });
+  assert.deepEqual(onlyEn.lines.map((line) => line.key), ['rank', 'provinceEn']);
+  assert.equal(onlyEn.lines[1].fontSize, LABEL_FONT_SIZE.english);
+
+  // 数值 / 单位任一勾选就保留第四行，都不勾则整行消失。
+  assert.deepEqual(
+    resolveLabelLayout({provinceTh: false, provinceEn: false, value: false, unit: true})
+      .lines.map((line) => line.key),
+    ['rank', 'value'],
+  );
+  assert.deepEqual(
+    resolveLabelLayout({provinceTh: false, provinceEn: false, value: false, unit: false})
+      .lines.map((line) => line.key),
+    ['rank'],
+  );
+});
+
+test('显示列：数值 / 单位独立生效，第四行按勾选拼接', () => {
+  const row = {
+    rank: 3,
+    provinceEn: 'Bangkok',
+    provinceTh: 'กรุงเทพมหานคร',
+    value: 1234,
+    unit: 'ล้านบาท',
+  };
+  const valueOf = (columns) => buildLabelText(row, columns, '项目单位').value;
+  assert.equal(valueOf({value: true, unit: true}), '1,234 ล้านบาท');
+  assert.equal(valueOf({value: true, unit: false}), '1,234');
+  assert.equal(valueOf({value: false, unit: true}), 'ล้านบาท');
+  assert.equal(valueOf({value: false, unit: false}), '');
+  // 行级字段缺失才回退项目级；显式留空字符串 = 这一行不要单位（历史口径）。
+  const withoutRowUnit = {...row};
+  delete withoutRowUnit.unit;
+  assert.equal(
+    buildLabelText(withoutRowUnit, {value: true, unit: true}, '项目单位').value,
+    '1,234 项目单位',
+  );
+  assert.equal(
+    buildLabelText({...row, unit: ''}, {value: true, unit: true}, '项目单位').value,
+    '1,234',
+  );
+  const text = buildLabelText(row, {value: true, unit: true}, '项目单位');
+  assert.equal(text.rank, 'NO.03');
+  assert.equal(text.provinceEn, 'Bangkok');
+  assert.equal(text.provinceTh, 'กรุงเทพมหานคร');
+});
+
+test('显示列：缺省 / 非法字段一律回落默认，不会把行弄丢', () => {
+  assert.deepEqual(normalizeDisplayColumns(undefined), DEFAULT_DISPLAY_COLUMNS);
+  assert.deepEqual(normalizeDisplayColumns(null), DEFAULT_DISPLAY_COLUMNS);
+  assert.deepEqual(normalizeDisplayColumns({provinceEn: 'yes', value: 0}), DEFAULT_DISPLAY_COLUMNS);
+  assert.deepEqual(normalizeDisplayColumns({provinceEn: true}), {
+    provinceTh: true, provinceEn: true, value: true, unit: true,
+  });
+});
+
+test('显示列：默认落位与历史逐像素一致（默认成片不变）', () => {
+  const resolution = resolveSafeArea(config, {platform: 'tiktok', description: 'x'.repeat(20)});
+  const province = provinceAt(632, 955, 83, 56);
+  const input = labelInput(resolution, province);
+  const before = placeLabel(input);
+  const after = placeLabel({...input, box: resolveLabelLayout(null).box});
+  assert.deepEqual(after.panelRect, before.panelRect);
+  assert.deepEqual(after.anchor, before.anchor);
+});
+
+test('显示列：UI / 预览 / 成片 / timeline 四处同源', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const mapSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'),
+    'utf8',
+  );
+  const typesSource = fs.readFileSync(path.join(root, 'src', 'types.ts'), 'utf8');
+
+  // 网页：四个复选框 + 本地持久化。
+  assert.ok(/id="displayColumnToggle"/.test(html), '工具条要有显示列下拉');
+  for (const key of ['provinceTh', 'provinceEn', 'value', 'unit']) {
+    assert.ok(new RegExp(`data-display-column="${key}"`).test(html), `缺少 ${key} 复选框`);
+  }
+  assert.ok(/DISPLAY_COLUMNS_KEY/.test(html), '勾选状态要跨刷新保留');
+  assert.equal(
+    (html.match(/displayColumns: displayColumnsState\(\)/g) || []).length,
+    2,
+    '预览与生成两个请求都要上送显示列',
+  );
+  assert.ok(/text\.lines/.test(html), '预览要按服务端下发的动态行绘制');
+
+  // 渲染端：按共享 layout 出行，文字块高度交给 placeLabel。
+  assert.ok(/resolveLabelLayout\(project\.displayColumns\)/.test(mapSource));
+  assert.ok(/labelLayout\.lines\.map/.test(mapSource));
+  assert.ok(/box: labelLayout\.box/.test(mapSource));
+
+  // 服务端：规整、写进 render props 与 timeline.json，预览/审计共用同一 box。
+  assert.ok(/normalizeDisplayColumns\(body\.displayColumns\)/.test(serverSource));
+  assert.ok(/\.\.\.\(displayColumns \? \{ displayColumns \} : \{\}\)/.test(serverSource));
+  assert.ok(/displayColumns: displayColumns \?\? null/.test(serverSource));
+  assert.ok(/box: viewport\.labelBox \?\? undefined/.test(serverSource));
+  assert.ok(/displayColumns\?:/.test(typesSource));
+});
+
+/* -------------------------------------------------------------------------- *
+ * 显示列：对齐锚点 = 目标行中心（「数据不在排名府中间」回归）
+ *
+ * 铁律回到加显示列之前的老逻辑：**名字那一行的视觉中心 = 府中心**；名字一个
+ * 都没勾时顺位用数值行，只剩编号时落在编号行。锚点按当前实际显示的行动态取，
+ * 绝不能用「文字块的几何中心」—— 行紧凑上移后块中心落在行间空白，只勾数值
+ * (2 行/65px) 时数值行反而偏下约 16px，看起来就是数据不在府中间。
+ * -------------------------------------------------------------------------- */
+
+/** 一行文字的视觉中心（相对块顶）：基线 − 字号 × 0.35，与 LABEL_NAME_CENTER_Y 同口径。 */
+const lineCentreY = (line) => line.baseline - line.fontSize * LABEL_CENTRE_RATIO;
+
+/** 对齐目标行：名字行（英文/泰文，多行取整体）→ 数值行 → 编号行。 */
+const anchorLinesOf = (layout) => {
+  const names = layout.lines.filter(
+    (l) => l.key === 'provinceTh' || l.key === 'provinceEn',
+  );
+  if (names.length) return names;
+  const values = layout.lines.filter((l) => l.key === 'value');
+  if (values.length) return values;
+  return layout.lines.filter((l) => l.key === 'rank');
+};
+const expectedAnchorY = (layout) => {
+  const cs = anchorLinesOf(layout).map(lineCentreY);
+  return (Math.min(...cs) + Math.max(...cs)) / 2;
+};
+
+test('显示列：任意组合下都是在「目标行中心」压府中心（不是块几何中心）', () => {
+  const resolution = resolveSafeArea(config, {platform: 'tiktok', description: 'x'.repeat(20)});
+  const province = provinceAt(540, 1000, 300, 320);
+  const centreY = 1000;
+  // 写死期望值，防止测试与实现「共谋」：
+  //   默认三行         名字=泰文(基线57/字号27) → 57−9.45 = 47.55
+  //   只勾数值 2行     无名字→数值(基线57/字号20) → 57−7 = 50
+  //   只英文名 2行     名字=英文(基线57/字号20) → 50
+  //   全不勾 1行       无名字无数值→编号(基线26/字号18) → 26−6.3 = 19.7
+  //   全勾 4行         名字=英文(50)+泰文(84−9.45=74.55) → (50+74.55)/2 = 62.275
+  const cases = [
+    ['默认三行', null, 3, LABEL_BOX.height, 47.55],
+    ['只勾数值(2行)', {provinceTh: false, provinceEn: false, value: true, unit: false}, 2, 65, 50],
+    ['只英文名(2行)', {provinceTh: false, provinceEn: true, value: false, unit: false}, 2, 65, 50],
+    ['只泰文名(2行)', {provinceTh: true, provinceEn: false, value: false, unit: false}, 2, 65, 47.55],
+    ['只单位(2行)', {provinceTh: false, provinceEn: false, value: false, unit: true}, 2, 65, 50],
+    ['全不勾(1行)', {provinceTh: false, provinceEn: false, value: false, unit: false}, 1, 38, 19.7],
+    ['全勾(4行)', {provinceTh: true, provinceEn: true, value: true, unit: true}, 4, 119, 62.275],
+  ];
+  for (const [tag, columns, lineCount, height, anchor] of cases) {
+    const layout = resolveLabelLayout(columns);
+    assert.equal(layout.lines.length, lineCount, tag);
+    assert.equal(layout.box.height, height, tag);
+    assert.ok(Math.abs(layout.anchorY - anchor) < 1e-9,
+      `${tag}: anchorY ${layout.anchorY} 应为目标行中心 ${anchor}`);
+    assert.ok(Math.abs(layout.anchorY - expectedAnchorY(layout)) < 1e-9,
+      `${tag}: anchorY 必须等于目标行整体中心`);
+    // 块中心**不再**被强制压在府中心：紧凑排版下它本就该落在行间空白。
+    // 真正压府中心的是目标行中心 = 块顶 + anchorY。
+    const placed = placeLabel({
+      ...labelInput(resolution, province),
+      box: layout.box,
+      anchorY: layout.anchorY,
+    });
+    const targetCentreY = placed.panelRect.y0 + layout.anchorY;
+    assert.ok(Math.abs(targetCentreY - centreY) < 2,
+      `${tag}: 目标行中心 ${targetCentreY} 应压在府中心 ${centreY}`);
+  }
+  // 默认三行的锚点恰好回到历史值 —— 默认成片逐像素不变。
+  assert.equal(resolveLabelLayout(null).anchorY, LABEL_NAME_CENTER_Y);
+});
+
+test('显示列：只勾数值时「数值行」压府中心（几何中心方案会偏下 16px）', () => {
+  const resolution = resolveSafeArea(config, {platform: 'tiktok', description: 'x'.repeat(20)});
+  const input = labelInput(resolution, provinceAt(540, 1000, 300, 320));
+  // 用户 thai-rank.props.json 的实际配置：泰文名/英文名/单位都不勾，只留数值。
+  const columns = {provinceTh: false, provinceEn: false, value: true, unit: false};
+  const layout = resolveLabelLayout(columns);
+  const valueCentre = lineCentreY(layout.lines.find((l) => l.key === 'value'));
+  assert.equal(layout.anchorY, valueCentre, '无名字时锚点就是数值行中心');
+
+  const fixed = placeLabel({...input, box: layout.box, anchorY: layout.anchorY});
+  assert.ok(Math.abs(fixed.panelRect.y0 + valueCentre - 1000) < 2,
+    '数值行中心压在府中心');
+
+  // 反证：上一版「块几何中心」锚点 47.55+(65−92)/2 = 34.05 会让数值行明显偏下。
+  const geometricAnchor = LABEL_NAME_CENTER_Y + (layout.box.height - LABEL_BOX.height) / 2;
+  const wrong = placeLabel({...input, box: layout.box, anchorY: geometricAnchor});
+  assert.ok(wrong.panelRect.y0 + valueCentre - 1000 > 14,
+    '块几何中心方案下数值行偏下约 16px（正是用户看到的不居中）');
+  // 只动纵向：水平位置、块宽高都不变。
+  assert.equal(fixed.panelRect.x0, wrong.panelRect.x0);
+  assert.equal(fixed.panelRect.y1 - fixed.panelRect.y0, layout.box.height);
+});
+
+test('显示列：anchorY 在成片 / 预览 / 安全区审计三处同源', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const mapSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'),
+    'utf8',
+  );
+  const placementSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'labelPlacement.ts'),
+    'utf8',
+  );
+  assert.ok(/anchorY: labelLayout\.anchorY/.test(mapSource), '成片落位要带自适应锚点');
+  assert.ok(
+    /anchorY: viewport\.labelAnchorY \?\? undefined/.test(serverSource),
+    '服务端 placeLabel 要读 viewport 上的锚点',
+  );
+  assert.equal(
+    (serverSource.match(/labelAnchorY: (?:layout|labelLayout)\.anchorY/g) || []).length,
+    3,
+    '预览 / 生成 / rankingLabelsPayload 三处 viewport 都要附上锚点',
+  );
+  assert.ok(/anchorY\?: number/.test(placementSource));
+  // 预览不需要另算锚点：它直接按服务端下发的 rect.y0 画，天然同源。
+  assert.ok(/rect\.y0 \+ line\.dy/.test(html));
+  // 实现口径：按行序列取目标行中心，不再用「块高联动」的几何中心公式。
+  assert.ok(/resolveAnchorY\(lines\)/.test(placementSource), '锚点由 resolveAnchorY 按行取');
+  assert.ok(/lineCentreY/.test(placementSource), '要有行视觉中心公式');
+  assert.ok(!/LABEL_NAME_CENTER_Y \+ \(box\.height/.test(placementSource),
+    '旧的块几何中心公式必须移除');
 });

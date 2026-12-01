@@ -3,7 +3,7 @@ import type {ProjectData} from '../types';
 export const sampleProject: ProjectData = {
   title: 'THAILAND PROVINCE RANKING',
   subtitle: 'ตัวอย่างข้อมูลจังหวัดยอดนิยม',
-  unit: 'คะแนน',
+  unit: 'ประชากร',
   locale: 'th',
   introDuration: 2.4,
   finalHoldDuration: 4.5,

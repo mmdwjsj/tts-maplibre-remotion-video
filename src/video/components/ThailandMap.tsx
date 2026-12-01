@@ -6,13 +6,12 @@ import {theme} from '../../config/theme';
 import {createProjection} from '../../framing/resolveViewport';
 import type {FramingRect, FramingViewport} from '../../framing/resolveViewport';
 import {
-  LABEL_BASELINE,
-  LABEL_BOX,
-  LABEL_FONT_SIZE,
   LABEL_HALO,
   applyLabelOffset,
+  buildLabelText,
   normalizeLabelOffsetMap,
   placeLabel,
+  resolveLabelLayout,
 } from '../layout/labelPlacement';
 import type {LabelRect} from '../layout/labelPlacement';
 
@@ -42,8 +41,6 @@ type Props = {
    */
   framing: FramingViewport;
 };
-
-const LABEL_WIDTH = LABEL_BOX.width;
 
 /**
  * Frames a readout takes to fade away once its line has been spoken. Short and
@@ -87,6 +84,12 @@ const rankLabel = (rank: number): string => `NO.${String(rank).padStart(2, '0')}
 export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active, revealStart, allAt, framing}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
+  // 显示列只影响读数：给出真正要画的行、每行的基线/字号，以及随行数变高的
+  // 文字块（交给 placeLabel 做边界与避让）。默认三列时与改动前完全一致。
+  const labelLayout = useMemo(
+    () => resolveLabelLayout(project.displayColumns),
+    [project.displayColumns],
+  );
   const projection = useMemo(() => createProjection(framing), [framing]);
   const path = useMemo(() => geoPath(projection), [projection]);
   const byId = useMemo(
@@ -116,14 +119,18 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
     ? renderedFeatures.find((feature) => feature.id === idKey(active.provinceId))
     : undefined;
   // The readout **sits on the province itself**, not in a floating card outside
-  // it: three centred lines (rank / name / value) whose horizontal middle is the
-  // province's own centre, and whose **second line — the Thai name — is centred
-  // vertically on the province centre** (`block top = province centre − 47.55`,
-  // i.e. the name baseline minus 0.35em). That alignment is the one rule
-  // placement never breaks: a province too small for the block (Bangkok is
-  // 83x56px against a 92px block) spills evenly above and below its centre
-  // instead of being shoved down into the sea. The block
-  // only moves when the province is too close to a core-rect edge (pulled
+  // it: centred lines (default rank / Thai name / value; the display-column
+  // picker can insert an English-name line) whose horizontal middle is the
+  // province's own centre, and whose **name line (or the value line when no name
+  // is shown) is centred vertically on the province centre** (`block top =
+  // province centre − anchorY`, where resolveLabelLayout derives anchorY from the
+  // lines actually shown; it is 47.55 for the default three lines). This is the
+  // old 'Thai-name centre = province centre' rule generalised to a multi-select
+  // display: align the most recognisable line, never the block geometric centre.
+  // That alignment is the one rule placement never breaks: a
+  // province too small for the block (Bangkok is 83x56px against a 92px block)
+  // spills evenly above and below its centre instead of being shoved down into
+  // the sea. The block only moves when the province is too close to a core-rect
   // inside), when the platform's right-hand action rail would cover it (minimum
   // horizontal shift), or when a resident neighbour's block already occupies the
   // spot (up to one block height, smallest shift that clears).
@@ -167,13 +174,17 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
         panelBounds: framing.labelRect,
         keepOut: framing.keepOutRect ?? null,
         occupied,
+        box: labelLayout.box,
+        // 对齐锚点 = 名字行（无名字则数值行）的视觉中心：显示列怎么勾，
+        // 压在府中心的始终是目标行，而不是文字块的几何中心。默认三行与历史一致。
+        anchorY: labelLayout.anchorY,
       });
       occupied.push(auto.panelRect);
       const placement = applyLabelOffset(auto, manualOffsets[key]);
       result.set(key, placement);
     }
     return result;
-  }, [readouts, renderedFeatures, framing, manualOffsets]);
+  }, [readouts, renderedFeatures, framing, manualOffsets, labelLayout]);
 
   return <svg
     viewBox={`0 0 ${framing.stage.width} ${framing.stage.height}`}
@@ -232,25 +243,25 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
       }
       if (opacity <= 0.001) return null;
       // The block's horizontal middle — the province centre unless the rail or a
-      // core-rect edge forced a shift. Every line is centred on it, so the Thai
-      // name (second line) is the line that sits exactly over the province.
-      const textX = placement.panel[0] + LABEL_WIDTH / 2;
+      // core-rect edge forced a shift. Every line is centred on it, and the block's
+      // visual centre sits on the province centre (default: the Thai-name line).
+      const textX = placement.panel[0] + labelLayout.box.width / 2;
       const textY = placement.panel[1];
-      // 单位：这一行自己填的优先，没填才回退到项目级 unit，留空则只有数值。
-      // 拼接口径与服务端 rankingLabelsPayload 一致，预览与成片一字不差。
-      const valueText = datum.valueLabel ?? datum.value.toLocaleString();
-      const valueUnit = String(datum.unit ?? project.unit ?? "").trim();
-      const valueLine = `${valueText}${valueUnit ? ` ${valueUnit}` : ""}`;
+      // 每行文本与服务端 `/api/framing/preview` 用同一个 `buildLabelText`：
+      // 行级单位优先、项目级单位兜底，「数值 / 单位」两个开关独立生效。
+      const lineText = buildLabelText(datum, project.displayColumns, project.unit);
       return <g key={key} opacity={opacity} textAnchor="middle">
-        <text x={textX} y={textY + LABEL_BASELINE.rank} fill={theme.text} fontSize={LABEL_FONT_SIZE.rank} fontWeight="700" letterSpacing="2" {...HALO}>
-          {rankLabel(datum.rank)}
-        </text>
-        <text x={textX} y={textY + LABEL_BASELINE.name} fill={theme.text} fontSize={LABEL_FONT_SIZE.name} fontWeight="700" {...HALO}>
-          {datum.provinceTh || datum.provinceEn}
-        </text>
-        <text x={textX} y={textY + LABEL_BASELINE.value} fill={theme.text} fontSize={LABEL_FONT_SIZE.value} fontWeight="700" {...HALO}>
-          {valueLine}
-        </text>
+        {labelLayout.lines.map((line) => {
+          // 第一行的 NO.xx 与预览端 `buildLabelText` 同口径；保留本函数让
+          // 渲染端仍自带这份文案，不依赖服务端下发的文本内容。
+          const value = line.key === 'rank' ? rankLabel(datum.rank) : lineText[line.key];
+          if (!value) return null;
+          return <text key={line.key}
+            x={textX} y={textY + line.baseline}
+            fill={theme.text} fontSize={line.fontSize} fontWeight="700"
+            letterSpacing={line.key === 'rank' ? '2' : undefined}
+            {...HALO}>{value}</text>;
+        })}
       </g>;
     })}
   </svg>;

@@ -10,7 +10,7 @@ export type RankingDatum = {
   provinceTh: string;
   value: number;
   valueLabel?: string;
-  /** 每个府自己的单位，直接跟在读数第三行的数值后面；留空则不显示。 */
+  /** 每个府自己的单位，直接跟在读数数值行后面；留空则不显示。 */
   unit?: string;
   narrationDuration?: number;
 };
@@ -99,6 +99,18 @@ export type ProjectData = {
    * 注意与平台安全区的「四分区」无关，那是另一套 UI 预留区。
    */
   cameraMode?: 'whole' | 'quad';
+  /**
+   * 显示列：读数里除固定 `NO.xx` 外还要画哪几行。网页「1 / 排名数据」
+   * 工具条的四个复选框直送这里，渲染端与 `/api/framing/preview` 都用
+   * `resolveLabelLayout` 规整，预览与成片同源。缺省 = 泰文名 / 数值 / 单位，
+   * 即改动前的三行版面（逐帧不变）。
+   */
+  displayColumns?: {
+    provinceTh?: boolean;
+    provinceEn?: boolean;
+    value?: boolean;
+    unit?: boolean;
+  };
   /**
    * Development-only switch for the safe-area overlay. It is **never** written
    * into the production render props, so an exported MP4 can never contain the

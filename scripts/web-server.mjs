@@ -185,7 +185,7 @@ try {
 }
 
 /**
- * 视觉主题：预览页要画和成片一模一样的三行读数，文字颜色必须来自同一份主题，
+ * 视觉主题：预览页要画和成片一模一样的读数，文字颜色必须来自同一份主题，
  * 否则网页上「深墨绿 + 白描边」和 MP4 里的颜色会悄悄分叉。
  */
 let themeModule = null;
@@ -349,7 +349,7 @@ const resolveSafeAreaFor = (body, { silent = false } = {}) => {
  */
 
 /**
- * 三行读数的排版标尺，与渲染端同源（`src/video/layout/labelPlacement.ts`）。
+ * 读数排版标尺（默认三行），与渲染端同源（`src/video/layout/labelPlacement.ts`）。
  * 预览页只拿这份数字，不自己写字号——网页与成片因此不会出现「字号/行距不一样」。
  */
 const labelStyle = () => {
@@ -371,7 +371,7 @@ const labelStyle = () => {
  * 依次避让（诊断本身就是名次顺序），再叠上手动微调（预览图拖拽）。结果同时
  * 喂给安全区审计和网页预览，所以「拖过界回原位」这条规则在网页与 MP4 里一致。
  *
- * 返回每个府的矩形 + 三行文字，预览直接照着画；审计只取矩形与冲突。
+ * 返回每个府的矩形，预览直接照着画；审计只取矩形与冲突。
  */
 const placeRankingLabels = (viewport, labelOffsets) => {
   if (!labelPlacementModule || !viewport) return [];
@@ -390,6 +390,12 @@ const placeRankingLabels = (viewport, labelOffsets) => {
       panelBounds: viewport.labelRect,
       keepOut: viewport.keepOutRect ?? null,
       occupied,
+      // 显示列会改变行序列；`box` 与 `anchorY` 都由同一份
+      // `resolveLabelLayout` 附在 viewport 上（锚点 = 名字行/数值行视觉中心），
+      // 预览、审计、成片因此不会分叉，目标行始终压在府中心。
+      // 缺省（三行）时两者回落共享常量，逐帧不变。
+      box: viewport.labelBox ?? undefined,
+      anchorY: viewport.labelAnchorY ?? undefined,
     });
     // 避让只认**自动落位**的骨架：先把自动矩形放进 occupied，再叠手动位移。
     // 否则拖动一个读数会改变邻居的占位、把别人的位置一起带跑 —— 手动微调
@@ -401,20 +407,29 @@ const placeRankingLabels = (viewport, labelOffsets) => {
 };
 
 /**
- * 预览页要画的内容：落位矩形 + 三行文字（`NO.02` / 泰文府名 / 数值）。
+ * 预览页要画的内容：落位矩形 + 按显示列决定的若干行文字。
  * 文字口径与 `ThailandMap` 一致：`valueLabel` 优先，否则用千分位；单位来自项目。
  *
  * `rect` 是**自动落位**的矩形，`offset` 是叠加在上面的手动位移 —— 网页拖动时
  * 直接用 transform 平移，不再等一次服务端往返；重新打开页面时读同一个 offset。
  */
-const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets) => {
+const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets, columns) => {
   const byId = new Map(
     (Array.isArray(rankings) ? rankings : []).map((row) => [
       String(row?.provinceId ?? "").trim().toUpperCase(),
       row,
     ]),
   );
-  return placeRankingLabels(viewport, labelOffsets)
+  // 显示列决定要画几行、每行基线/字号、块高，以及按实际显示行取值的对齐锚点。
+  // 默认三列时这份 layout 与历史三行完全一致；勾了英文名则多一行、块也
+  // 跟着变高，锚点始终指向名字（或数值）行中心，压在府中心。
+  const layout = labelPlacementModule
+    ? labelPlacementModule.resolveLabelLayout(columns)
+    : null;
+  const layoutViewport = layout
+    ? {...viewport, labelBox: layout.box, labelAnchorY: layout.anchorY}
+    : viewport;
+  return placeRankingLabels(layoutViewport, labelOffsets)
     .map(({diagnostic, placement, auto}) => {
       const row = byId.get(String(diagnostic.provinceId).trim().toUpperCase());
       if (!row) return null;
@@ -427,13 +442,37 @@ const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets) => {
       // `unit`（兼容旧 API 调用）；留空则只有数值。直接跟在数值后面，成片
       // `ThailandMap` 用同一口径拼，预览与 MP4 一字不差。
       const unitText = String(row.unit ?? unit ?? "").trim();
+      // 每行文本走共享纯函数：数值 / 单位两个开关独立生效，取消的列不占空行。
+      const lineText = labelPlacementModule
+        ? labelPlacementModule.buildLabelText({ ...row, unit: unitText }, columns, "")
+        : {
+            rank: `NO.${String(row.rank).padStart(2, "0")}`,
+            provinceEn: String(row.provinceEn ?? ""),
+            provinceTh: String(row.provinceTh ?? ""),
+            value: `${valueText}${unitText ? ` ${unitText}` : ""}`.trim(),
+          };
       return {
         provinceId: diagnostic.provinceId,
         rank: row.rank,
         text: {
-          rank: `NO.${String(row.rank).padStart(2, "0")}`,
+          // 旧三行字段保留给审计/外部 API；预览与成片实际照 `lines` 画。
+          rank: lineText.rank,
           name: row.provinceTh || row.provinceEn || "",
-          value: `${valueText}${unitText ? ` ${unitText}` : ""}`.trim(),
+          value: lineText.value,
+          // 动态行：`dy` / `size` 来自共享标尺，4 分运镜全图视图整体缩放。
+          // 空文本的行根本不下发（= 取消勾选就不显示、不占空行）。
+          lines: (layout?.lines ?? [
+            {key: "rank", baseline: 26, fontSize: 18},
+            {key: "provinceTh", baseline: 57, fontSize: 27},
+            {key: "value", baseline: 84, fontSize: 20},
+          ])
+            .map((line) => ({
+              value: lineText[line.key] ?? "",
+              dy: line.baseline,
+              size: line.fontSize,
+              spacing: line.key === "rank" ? 2 : 0,
+            }))
+            .filter((line) => line.value),
         },
         rect: auto.panelRect,
         offset: placement.manualOffset ?? null,
@@ -963,7 +1002,23 @@ const server = http.createServer(async (req, res) => {
             }
           : undefined,
       );
-      const labelAudit = auditSafeArea(safeArea, viewport, {
+      // 显示列：网页工具条的四个复选框。服务端再规整一次（缺省/非法值回落
+      // 默认），并把按列算出的文字块附给取景结果，让安全区审计与读数落位
+      // 看到的是同一份高度 —— 勾了英文名多一行时不会互相分叉。
+      const displayColumns = labelPlacementModule
+        ? labelPlacementModule.normalizeDisplayColumns(body.displayColumns)
+        : null;
+      const labelLayout = labelPlacementModule
+        ? labelPlacementModule.resolveLabelLayout(displayColumns)
+        : null;
+      const labelViewport = labelLayout
+        ? {
+            ...viewport,
+            labelBox: labelLayout.box,
+            labelAnchorY: labelLayout.anchorY,
+          }
+        : viewport;
+      const labelAudit = auditSafeArea(safeArea, labelViewport, {
         silent: true,
         labelOffsets: body.labelOffsets,
       });
@@ -1010,7 +1065,7 @@ const server = http.createServer(async (req, res) => {
           : null,
         safeArea,
         labelAudit,
-        // 排名读数：网页预览按这份矩形 + 文案把三行字画在府上，字号/基线也来自
+        // 排名读数：网页预览按这份矩形 + 文案把若干行字画在府上，字号/基线也来自
         // 服务端（`labelStyle`），所以预览看到的就是成片的版面。手动拖拽的偏移
         // 原样回传（`labelOffsets`），刷新页面后读数还停在拖过的位置。
         labels: rankingLabelsPayload(
@@ -1018,6 +1073,7 @@ const server = http.createServer(async (req, res) => {
           body.rankings,
           body.unit,
           body.labelOffsets,
+          displayColumns,
         ),
         // 4 分运镜的编辑视图画的是「整张全图」，上面的 `labels` 是按推近取景
         // 排的，直接画会跑到画面外。这里按开场全图投影重新落位一份，让四分区
@@ -1029,6 +1085,7 @@ const server = http.createServer(async (req, res) => {
                 body.rankings,
                 body.unit,
                 body.labelOffsets,
+                displayColumns,
               )
             : undefined,
         // 全图下府很小，读数整体缩小这个倍数，避免十来个标签糊成一团。
@@ -1037,6 +1094,8 @@ const server = http.createServer(async (req, res) => {
           ? labelPlacementModule.normalizeLabelOffsetMap(body.labelOffsets)
           : {},
         labelStyle: labelStyle(),
+        // 回显服务端实际生效的显示列，方便核对预览用的行序列。
+        displayColumns: displayColumns ?? undefined,
         // The full province list (id + 英文名 + 泰文名) feeds the 府 ID picker and
         // the name columns in the UI, so none of the three is ever typed from
         // memory, and choosing any one of them fills the other two.
@@ -1178,7 +1237,22 @@ const server = http.createServer(async (req, res) => {
       // it here also writes the framing log (including every region that ends up
       // outside the frame).
       const viewport = resolveFraming(body.rankings, body.framing, safeArea);
-      const safeAreaAudit = auditSafeArea(safeArea, viewport, {
+      // 显示列与预览同源：规整后的四列写进 render props，文字块高度同时
+      // 交给安全区审计，成片与预览的落位不会分叉。
+      const displayColumns = labelPlacementModule
+        ? labelPlacementModule.normalizeDisplayColumns(body.displayColumns)
+        : null;
+      const labelLayout = labelPlacementModule
+        ? labelPlacementModule.resolveLabelLayout(displayColumns)
+        : null;
+      const labelViewport = labelLayout
+        ? {
+            ...viewport,
+            labelBox: labelLayout.box,
+            labelAnchorY: labelLayout.anchorY,
+          }
+        : viewport;
+      const safeAreaAudit = auditSafeArea(safeArea, labelViewport, {
         labelOffsets: body.labelOffsets,
       });
       // 4 分运镜：与 /api/framing/preview 完全同源的分区框与比例规整。
@@ -1421,6 +1495,8 @@ const server = http.createServer(async (req, res) => {
         // 旁白文案原本是升序、已在合成前重排为倒数揭晓顺序时记 true，
         // 方便在时间轴文件里回查「语音名次与画面府名是否同序」。
         scriptReordered: scriptOrder?.reordered === true,
+        // 显示列：回查这次成片读数实际画了哪几行（默认 = 泰文名/数值/单位）。
+        displayColumns: displayColumns ?? null,
         // 语音时序来源：per-line = 每行音频真实时长（精确）；estimated = 整段
         // 合成后按字符比例切分（回退，可能逐行累积偏差）。回查「念的和亮的是否
         // 同序同时」时先看这里，再对照 segments 的 start / mapAnimationStart。
@@ -1548,6 +1624,8 @@ const server = http.createServer(async (req, res) => {
           // 项目级单位只作兜底：网页表格里每行自定义的单位在 rankings 里，
           // 由 ThailandMap 优先取用。外部 API 只传顶层 unit 时仍然生效。
           unit: String(body.unit ?? ""),
+          // 显示列：与预览请求同一份勾选状态，渲染端按它决定读数画哪几行。
+          ...(displayColumns ? { displayColumns } : {}),
           locale: "th",
           rankings: body.rankings,
           // The opening line is narrated, so it lives in audioSegments rather
