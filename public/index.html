@@ -2189,11 +2189,13 @@
     };
     const ZONE_STAGE = {width: 1080, height: 1920};
     const MIN_ZONE_SIZE = 40;
-    const ZONE_RECTS_KEY = "thailand-ranking.quad-zone-rects.v1";
+    // v2：默认框改为「用户实调并生成视频的那 4 个固化坐标」。升版本让之前
+    // 存的旧默认框缓存失效，切到 4分运镜 / 重置 / 清缓存都落到新的默认框。
+    const ZONE_RECTS_KEY = "thailand-ranking.quad-zone-rects.v2";
     const ZONE_RATIO_KEY = "thailand-ranking.quad-zone-ratio.v1";
     const ZONE_MODE_KEY = "thailand-ranking.quad-camera-mode.v1";
 
-    /** null = 用服务端按颜色区算出的默认框；数组 = 用户手动调过。 */
+    /** null = 用服务端固化的默认框；数组 = 用户手动调过。 */
     let zoneRects = null;
     let selectedZone = -1;
 
@@ -2490,7 +2492,7 @@
       } = payload;
 
       // 4 分运镜：预览底图换成开场「整张泰国全图」的投影，4 个虚线框就画在
-      // 这套坐标里。本地没手动调过框时，用服务端按颜色区算出的默认框初始化。
+      // 这套坐标里。本地没手动调过框时，用服务端固化的那 4 个默认框初始化。
       const quadOn = cameraModeValue() === "quad";
       const quadPayload = payload.quad;
       if (

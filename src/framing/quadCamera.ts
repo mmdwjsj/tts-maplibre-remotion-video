@@ -10,7 +10,7 @@
  * Remotion 渲染端、单元测试三处共用同一份几何与分区规则。
  */
 
-import {geoMercator, geoPath} from 'd3-geo';
+import {geoMercator} from 'd3-geo';
 import type {FramingRect, FramingViewport} from './resolveViewport.ts';
 import {createProjection, scaleToZoom} from './resolveViewport.ts';
 
@@ -39,7 +39,9 @@ export const QUAD_ZONE_LABELS: Record<QuadZoneId, string> = {
  * 府 → 分区。由示意图逐像素颜色采样 + 77 府多边形内多点投票还原，
  * 边界府（如信武里、巴蜀）按图中颜色占优的一侧归属。
  *
- * 北部 / 橙 20，东北部 / 绿 28（含东部沿海），中部 / 红 15，南部 / 灰 14。
+ * 北部 / 橙 20，东北部 / 绿 26，中部 / 红 17（含东部沿海春武里、罗勇），
+ * 南部 / 灰 14。春武里 / 罗勇位于东北部与中部取景框的交叉带，按用户确认
+ * 固定归入中部。
  */
 export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   // 北部 · 橙
@@ -70,7 +72,6 @@ export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   'TH-24': 'northeast',
   'TH-36': 'northeast',
   'TH-22': 'northeast',
-  'TH-20': 'northeast',
   'TH-46': 'northeast',
   'TH-40': 'northeast',
   'TH-42': 'northeast',
@@ -82,7 +83,6 @@ export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   'TH-39': 'northeast',
   'TH-43': 'northeast',
   'TH-25': 'northeast',
-  'TH-21': 'northeast',
   'TH-45': 'northeast',
   'TH-27': 'northeast',
   'TH-47': 'northeast',
@@ -108,6 +108,9 @@ export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   'TH-75': 'central',
   'TH-19': 'central',
   'TH-72': 'central',
+  // 东部沿海两府位于东北/中部框交叉带，用户确认固定归中部。
+  'TH-20': 'central', // 春武里 Chon Buri
+  'TH-21': 'central', // 罗勇 Rayong
   // 南部 · 灰
   'TH-86': 'south',
   'TH-81': 'south',
@@ -369,29 +372,24 @@ export const resizeZoneRect = (
  * -------------------------------------------------------------------------- */
 
 /**
- * 4 个默认虚线框：在每个颜色区的投影外接矩形外面套一个设定比例的框。
- * 这样默认位置就贴着示意图的四个区域，且宽长比例天然是 9:15。
- */
-/**
- * 用户示意图（1075 × 1920 手机截图）里 4 个黑色「实现框」的像素坐标，
- * 顺序与 QUAD_ZONE_IDS 一致。4 个框宽:长都是 9:15，彼此有重叠；南部框底边
- * 被截图裁掉，按 9:15 补到 1922。REFERENCE_IMAGE.map 是图中四色泰国地图
- * （整块陆地）的像素包围盒，用来把黑框换算到项目全图投影的坐标系。
+ * 4 个默认虚线框，直接是「开场全图」1080×1920 stage 的绝对像素坐标，
+ * 顺序与 QUAD_ZONE_IDS 一致（北 / 东北 / 中 / 南）。
  *
- * 之前按「每个颜色区所有府的外接框 + 4% 呼吸空间 + 按比例外扩」生成，实测
- * 比这 4 个黑框大 30%～46%，所以默认框改为直接以示意图为准。
+ * 来源：用户 2026-11-30 在「4分运镜」预览里手动调整、并用它生成
+ * thai-rank.mp4 的那 4 个框（out/generated/thai-rank.props.json 的
+ * project.zoneRects）。用户确认把这组框固化成默认值，以后切到 4分运镜 /
+ * 点「重置分区框」/ 清缓存都直接落回这组，只在它上面微调。
+ *
+ * 之前有两版默认框：①按「颜色区外接框 + 呼吸空间 + 外扩」生成，实测比
+ * 示意图黑框大 30%～46%；②按示意图黑框映射到全图投影生成。两版都是
+ * 「推导」出来的，与用户实际想要的取景仍有偏差，现改为直接采用用户实调
+ * 的成片坐标。4 个框宽:长都约 9:15，彼此有重叠。
  */
-export const REFERENCE_IMAGE = {
-  width: 1075,
-  height: 1920,
-  map: {x0: 22, y0: 40, x1: 1052, y1: 1918},
-};
-
-export const REFERENCE_ZONE_RECTS: ZoneRect[] = [
-  {x0: 70, y0: 16, x1: 523, y1: 771}, // 北部 · 橙
-  {x0: 479, y0: 234, x1: 1029, y1: 1150}, // 东北部 · 绿
-  {x0: 176, y0: 672, x1: 502, y1: 1216}, // 中部 · 红
-  {x0: 113, y0: 1147, x1: 578, y1: 1922}, // 南部 · 灰
+export const DEFAULT_ZONE_RECTS: ZoneRect[] = [
+  {x0: 113.7321793762344, y0: 77.06675137505817, x1: 534.7182483140454, y1: 778.7101996047431}, // 北部 · 橙
+  {x0: 533.829420240706, y0: 330.81503795939807, x1: 996.5291569264627, y1: 1101.9812657689924}, // 东北部 · 绿
+  {x0: 266.3547397549918, y0: 722.3103804265052, x1: 565.8122539058617, y1: 1221.4062373446218}, // 中部 · 红
+  {x0: 172.46973372698483, y0: 1154.6213573779141, x1: 595.177075798301, y1: 1859.133594163441}, // 南部 · 灰
 ];
 
 /** 保持中心、按「面积相等」折算到设定比例：不会像外扩那样把框撑大。 */
@@ -413,47 +411,26 @@ const equalAreaRatioRect = (
   };
 };
 
+/**
+ * 4 分运镜的默认框 = 上面固化的 4 个 stage 坐标（夹进画布内）。
+ *
+ * 9:15 时这 4 个框本身就是 9:15，equalAreaRatioRect 折算后仍是原框，默认
+ * 精确等于用户实调的那组；用户改分区比例时按「面积相等」折到新比例；非法
+ * 比例则原样返回、解除锁定。请求里若带了手动拖过的 zoneRects，下游
+ * sanitizeZoneRects 会优先用它们，这里只作缺省。
+ *
+ * intro / geojson 保留在签名里是为了兼容预览、渲染、测试三处调用点：默认框
+ * 现在是绝对 stage 坐标，不再依赖投影或 GeoJSON 推导。
+ */
 export const defaultZoneRects = (
   intro: FramingViewport,
-  geojson: {features: Array<{properties?: {provinceId?: string}; geometry: unknown}>},
+  _geojson: {features: Array<{properties?: {provinceId?: string}; geometry: unknown}>},
   ratio: ResolvedZoneRatio,
 ): ZoneRect[] => {
-  const stage = intro.stage;
-  const bounds = geoPath(createProjection(intro)).bounds;
-  // 项目全图投影下整块泰国的像素包围盒（对应参考图的四色地图包围盒）。
-  let cx0 = Infinity;
-  let cy0 = Infinity;
-  let cx1 = -Infinity;
-  let cy1 = -Infinity;
-  for (const feature of geojson.features ?? []) {
-    const box = bounds(feature as never);
-    if (!box || !Number.isFinite(box[0][0]) || !Number.isFinite(box[1][1])) continue;
-    cx0 = Math.min(cx0, box[0][0]);
-    cy0 = Math.min(cy0, box[0][1]);
-    cx1 = Math.max(cx1, box[1][0]);
-    cy1 = Math.max(cy1, box[1][1]);
-  }
-  if (!Number.isFinite(cx0)) {
-    cx0 = stage.width * 0.1;
-    cy0 = stage.height * 0.1;
-    cx1 = stage.width * 0.9;
-    cy1 = stage.height * 0.9;
-  }
-  const map = REFERENCE_IMAGE.map;
-  const sx = (cx1 - cx0) / (map.x1 - map.x0);
-  const sy = (cy1 - cy0) / (map.y1 - map.y0);
-  return QUAD_ZONE_IDS.map((_zone, index) => {
-    const ref = REFERENCE_ZONE_RECTS[index];
-    const mapped: ZoneRect = {
-      x0: cx0 + (ref.x0 - map.x0) * sx,
-      y0: cy0 + (ref.y0 - map.y0) * sy,
-      x1: cx0 + (ref.x1 - map.x0) * sx,
-      y1: cy0 + (ref.y1 - map.y0) * sy,
-    };
-    // 截图与项目投影纵横比不同，映射后比例会偏离 9:15；按面积相等折回设定
-    // 比例，位置与覆盖范围仍与示意图黑框一致，且不额外放大。
-    return clampZoneRect(equalAreaRatioRect(mapped, ratio), stage);
-  });
+  const stage = intro?.stage ?? {width: 1080, height: 1920};
+  return QUAD_ZONE_IDS.map((_zone, index) =>
+    clampZoneRect(equalAreaRatioRect(DEFAULT_ZONE_RECTS[index], ratio), stage),
+  );
 };
 
 /**

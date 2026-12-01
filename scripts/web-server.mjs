@@ -894,8 +894,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   /**
-   * 解析请求里的 4 分运镜配置。默认框按「开场全图」投影下的四个颜色区外接
-   * 矩形生成，预览与生成走完全相同的算法与同一份 safeArea / framing 参数。
+   * 解析请求里的 4 分运镜配置。默认框是 quadCamera 里固化的 4 个 stage
+   * 坐标（用户实调并生成视频的那组），预览与生成走完全相同的算法与同一份
+   * safeArea / framing 参数。
    */
   const resolveQuadCamera = (body, safeArea, existingIntro) => {
     if (!framingModule || !quadCameraModule || !provinceGeoJson) return null;

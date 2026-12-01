@@ -29,17 +29,20 @@ const close = (a, b, message, tolerance = 1e-6) =>
 const introViewport = () =>
   framing.resolveViewport(geo, [], {fitMode: 'full-country'}, STAGE);
 
-test('分区映射覆盖 77 府，颜色区数量与示意图一致', () => {
+test('分区映射覆盖 77 府，颜色区数量与确认后的归属一致', () => {
   assert.equal(Object.keys(quad.PROVINCE_ZONES).length, 77);
   const counts = {};
   for (const zone of Object.values(quad.PROVINCE_ZONES)) {
     counts[zone] = (counts[zone] ?? 0) + 1;
   }
-  assert.deepEqual(counts, {north: 20, northeast: 28, central: 15, south: 14});
+  // 春武里 TH-20、罗勇 TH-21 位于东北/中部框交叉带，用户确认固定归中部。
+  assert.deepEqual(counts, {north: 20, northeast: 26, central: 17, south: 14});
   assert.equal(quad.zoneOfProvince('th-50'), 'north');
   assert.equal(quad.zoneOfProvince('TH-34'), 'northeast');
   assert.equal(quad.zoneOfProvince('TH-10'), 'central');
   assert.equal(quad.zoneOfProvince('TH-96'), 'south');
+  assert.equal(quad.zoneOfProvince('TH-20'), 'central', '春武里归中部');
+  assert.equal(quad.zoneOfProvince('TH-21'), 'central', '罗勇归中部');
   assert.equal(quad.zoneOfProvince('TH-99'), null);
 });
 
@@ -92,34 +95,37 @@ test('请求里的 4 个框：补齐数量、丢弃非法值、收敛到比例�
   );
 });
 
-test('默认框按示意图 4 个黑框生成：范围贴合、不再整体偏大', () => {
-  // 参考图里 4 个黑框（1075×1920 截图）都是 9:15，底边被裁掉的南部框已补齐。
-  quad.REFERENCE_ZONE_RECTS.forEach((r) =>
-    close(wh(r), 0.6, '参考黑框 9:15', 1e-3),
+test('默认框 = 用户实调并生成视频的那 4 个框（固化 stage 坐标）', () => {
+  // 来自 out/generated/thai-rank.props.json 的 project.zoneRects，4 个框都是
+  // 9:15，是用户 2026-11-30 手动调整后确认要固化的默认取景。
+  quad.DEFAULT_ZONE_RECTS.forEach((r) =>
+    close(wh(r), 0.6, '固化默认框 9:15', 1e-6),
   );
   const intro = introViewport();
   const rects = quad.defaultZoneRects(intro, geo, RATIO);
   assert.equal(rects.length, 4);
   rects.forEach((r) => close(wh(r), 0.6, '默认 9:15', 1e-6));
+  // 9:15 时 defaultZoneRects 精确等于固化坐标（equalAreaRatioRect 对已是
+  // 9:15 的框不改变面积/中心，clamp 也不裁它们）。
+  rects.forEach((r, index) => {
+    const ref = quad.DEFAULT_ZONE_RECTS[index];
+    ['x0', 'y0', 'x1', 'y1'].forEach((key) =>
+      close(r[key], ref[key], `默认框 ${index} ${key} 与固化值一致`, 1e-4),
+    );
+  });
   const [north, northeast, central, south] = rects;
   assert.ok(north.y0 < south.y0, '北部框在南部框上方');
   assert.ok(northeast.x1 > north.x1, '东北部框在北部框右侧');
   assert.ok(south.y1 > central.y1, '南部框延伸得比中部更靠下');
 
-  // 旧实现按「颜色区外接框 + 4% 呼吸空间 + 按比例外扩」生成，实测高度
-  // 为 842/945/620/845，比示意图黑框大 30%～46%。新默认框直接以黑框为准，
-  // 按面积相等折算到 9:15，高度锁在下面这组值附近，防止再被撑大。
-  const heights = rects.map((r) => r.y1 - r.y0);
-  const referenceHeights = [627, 760, 451, 643];
-  const oldHeights = [842, 945, 620, 845];
-  heights.forEach((height, index) => {
-    const zone = quad.QUAD_ZONE_IDS[index];
-    assert.ok(
-      Math.abs(height - referenceHeights[index]) < 12,
-      `${zone} 高度贴近示意图黑框：${height.toFixed(0)} vs ${referenceHeights[index]}`,
-    );
-    assert.ok(height < oldHeights[index] * 0.85, `${zone} 明显小于旧默认框`);
-  });
+  // 用户改分区比例时，仍按「面积相等」等比规整到新比例；非法比例则原样
+  // 返回、解除锁定（这两条由 equalAreaRatioRect / sanitizeZoneRects 保证）。
+  const square = quad.defaultZoneRects(intro, geo, quad.parseZoneRatio('1:1'));
+  square.forEach((r) => close(wh(r), 1, '改成 1:1 后等比规整', 1e-6));
+  const free = quad.defaultZoneRects(intro, geo, quad.parseZoneRatio('0:0'));
+  free.forEach((r, index) =>
+    close(wh(r), wh(quad.DEFAULT_ZONE_RECTS[index]), '非法比例解除锁定', 1e-6),
+  );
 });
 
 test('分区视口 = 把虚线框放大到核心框并中心对齐（逐点像素等价）', () => {
