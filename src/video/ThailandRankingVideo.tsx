@@ -331,6 +331,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
         titleSubColor: project.titleSubColor,
         postscript: project.postscript,
         postscriptGap: project.postscriptGap,
+        postscriptOffsetX: project.postscriptOffsetX,
         titleFontSizes: project.titleFontSizes,
         postscriptFontSizes: project.postscriptFontSizes,
         title: project.title,
@@ -341,6 +342,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       project.titleSubColor,
       project.postscript,
       project.postscriptGap,
+      project.postscriptOffsetX,
       project.titleFontSizes,
       project.postscriptFontSizes,
       project.title,
@@ -457,7 +459,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
               </div>
             ) : null}
             {/* 附言：条带下方、右对齐、不在白色条带上；三行都可空，空行不占位。
-                与标题的距离由网页「与标题间隔距离」框决定（titleLayout.postscriptGap）。
+                与标题的距离由网页「与标题间隔距离」框决定（titleLayout.postscriptGap），
+                整体左右平移由「附言整体平移」框决定（titleLayout.postscriptOffsetX）。
                 深蓝字配白色细描边，压在蓝海 / 白陆地上都可读。 */}
             {titleLayout.postscript.length > 0 ? (
               <div
@@ -467,6 +470,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
                   paddingTop: titleLayout.postscriptGap,
                   paddingRight: POSTSCRIPT_SIDE_PADDING,
                   textAlign: "right",
+                  // 整体水平平移：正数右移 / 负数左移，与预览 SVG 的 psRight 同源。
+                  transform: `translateX(${titleLayout.postscriptOffsetX}px)`,
                 }}
               >
                 {titleLayout.postscript.map((line, index) => (

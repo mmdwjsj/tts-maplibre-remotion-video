@@ -17,6 +17,9 @@
  *  - 附言：条带下方、右对齐、不在条带上；三行都可空可删，空行不占位。
  *    与标题的间距由网页「与标题间隔距离」框控制（默认 50px），预览 / 安全区
  *    审计 / 成片同读 resolveTitleLayout 规整后的 postscriptGap。
+ *  - 附言整体平移：网页「与标题间隔距离」旁的「附言整体平移」框（默认 5px，
+ *    可填负数）：正数三行整体右移、负数左移，只改水平位置、不影响总高。规整后
+ *    的 postscriptOffsetX 由预览 / 成片同读，见 normalizePostscriptOffsetX。
  *
  * 这是**唯一**一份标题排版定义：渲染端 `ThailandRankingVideo`、服务端
  * `/api/framing/preview`（下发给网页预览）、以及安全区审计的 `header:title`
@@ -97,6 +100,15 @@ export const POSTSCRIPT_BASE_FONT = 22;
 export const POSTSCRIPT_LINE_HEIGHT_RATIO = 1.35;
 export const POSTSCRIPT_SIDE_PADDING = 48;
 export const POSTSCRIPT_HALO_WIDTH = 3;
+/**
+ * 附言三行整体水平平移（px）：网页「与标题间隔距离」旁的新框，默认 5px。
+ * 正数右移、负数左移；只作用于右对齐的附言块整体位移，不改变条带与总高。
+ * 这是**回落默认值**——请求没带 / 带非法值时用它；实际生效值经
+ * normalizePostscriptOffsetX 规整后写进 TitleLayout.postscriptOffsetX。
+ */
+export const POSTSCRIPT_OFFSET_X = 5;
+export const POSTSCRIPT_OFFSET_X_MIN = -600;
+export const POSTSCRIPT_OFFSET_X_MAX = 600;
 
 /* -------------------------------------------------------------------------- *
  * 数据结构
@@ -140,6 +152,8 @@ export type TitleLayout = {
   postscriptHeight: number;
   /** 实际生效的「附言与标题间距」（px，规整后）。 */
   postscriptGap: number;
+  /** 实际生效的「附言整体平移」（px，规整后；正数右移 / 负数左移）。 */
+  postscriptOffsetX: number;
   /** 条带 + 附言总高（审计用的 header 高度）。 */
   totalHeight: number;
   /** 规整后实际生效的次级颜色（回落默认橙）。 */
@@ -154,6 +168,8 @@ export type TitleLayoutInput = {
   postscript?: unknown;
   /** 附言与标题条带的间距（px）；缺省 / 非法回落 POSTSCRIPT_GAP。 */
   postscriptGap?: unknown;
+  /** 附言三行整体水平平移（px）；缺省 / 非法回落 POSTSCRIPT_OFFSET_X。 */
+  postscriptOffsetX?: unknown;
   /** 标题三行各自的字体大小（网页每行右侧的字号框，按 head/core/sub 取值）。 */
   titleFontSizes?: unknown;
   /** 附言三行各自的字体大小（按原始行号，最多 3 个）。 */
@@ -231,6 +247,22 @@ export const normalizePostscriptGap = (raw: unknown): number => {
   return Math.min(
     POSTSCRIPT_GAP_MAX,
     Math.max(POSTSCRIPT_GAP_MIN, Math.round(n)),
+  );
+};
+
+/**
+ * 「附言整体平移」规整：接受 number 或数字字符串（网页 number input 的值是
+ * 字符串）。空白 / 非数字 / NaN / Infinity 回落默认 POSTSCRIPT_OFFSET_X；有效值
+ * 四舍五入取整并夹到 [MIN, MAX]。与间距不同，这里**允许负数**（左移），范围
+ * 对称，避免极端值把附言推出 1080 宽的画布。渲染 / 预览同读这一个返回值。
+ */
+export const normalizePostscriptOffsetX = (raw: unknown): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return POSTSCRIPT_OFFSET_X;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return POSTSCRIPT_OFFSET_X;
+  return Math.min(
+    POSTSCRIPT_OFFSET_X_MAX,
+    Math.max(POSTSCRIPT_OFFSET_X_MIN, Math.round(n)),
   );
 };
 
@@ -389,6 +421,8 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     });
   const postscriptHeight = postscript.reduce((sum, line) => sum + line.lineHeight, 0);
   const postscriptGap = normalizePostscriptGap(input.postscriptGap);
+  // 附言整体平移只影响水平位置，不参与总高计算（安全区审计按垂直高度）。
+  const postscriptOffsetX = normalizePostscriptOffsetX(input.postscriptOffsetX);
   // 有附言时才把间距计入总高：附言全空则条带下方不占位，间距也就不影响版面。
   const totalHeight =
     bandHeight + (postscriptHeight ? postscriptGap + postscriptHeight : 0);
@@ -400,6 +434,7 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     postscript,
     postscriptHeight,
     postscriptGap,
+    postscriptOffsetX,
     totalHeight,
     subColor,
   };

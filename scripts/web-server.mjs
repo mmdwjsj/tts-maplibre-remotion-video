@@ -1051,6 +1051,7 @@ const server = http.createServer(async (req, res) => {
             titleSubColor: body.titleSubColor,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
+            postscriptOffsetX: body.postscriptOffsetX,
             titleFontSizes: body.titleFontSizes,
             postscriptFontSizes: body.postscriptFontSizes,
             title: body.title,
@@ -1150,6 +1151,8 @@ const server = http.createServer(async (req, res) => {
               // 用户框里填的实际间距（已由 resolveTitleLayout 规整），不是写死的
               // 默认常量：预览的附言位置才会和成片、安全区审计完全一致。
               postscriptGap: titleLayout.postscriptGap,
+              // 附言整体平移（px，已规整）：预览把右对齐锚点加上它，正数右移。
+              postscriptOffsetX: titleLayout.postscriptOffsetX,
               // 条带上下内边距：预览第一行从「条带顶 + padding」起画，和渲染端
               // flex 垂直居中一致（三行整体在条带里居中，两侧留白相等）。
               bandPaddingY: titleLayoutModule.TITLE_BAND_PADDING_Y,
@@ -1320,6 +1323,7 @@ const server = http.createServer(async (req, res) => {
             titleSubColor: body.titleSubColor,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
+            postscriptOffsetX: body.postscriptOffsetX,
             titleFontSizes: body.titleFontSizes,
             postscriptFontSizes: body.postscriptFontSizes,
             title: body.title,
@@ -1576,6 +1580,8 @@ const server = http.createServer(async (req, res) => {
           : undefined,
         // 附言与标题的间距（px）：回查这次成片实际生效的值。
         postscriptGap: titleLayout?.postscriptGap ?? undefined,
+        // 附言整体水平平移（px）：回查这次成片实际生效的值（可负）。
+        postscriptOffsetX: titleLayout?.postscriptOffsetX ?? undefined,
         // 六行各自的字体大小（px）：回查这次成片实际用的字号设置。
         titleFontSizes: titleLayoutModule
           ? titleLayoutModule.normalizeTitleFontSizes(body.titleFontSizes)
@@ -1732,6 +1738,8 @@ const server = http.createServer(async (req, res) => {
             : undefined,
           // 附言与标题的间距（px）：渲染端 resolveTitleLayout 按它排附言。
           postscriptGap: titleLayout?.postscriptGap ?? undefined,
+          // 附言整体水平平移（px）：渲染端按它把右对齐附言块整体位移。
+          postscriptOffsetX: titleLayout?.postscriptOffsetX ?? undefined,
           // 六行各自的字体大小（px）：渲染端 resolveTitleLayout 按它定每行字号，
           // 超长内容仍自动缩字，绝不超屏。
           titleFontSizes: titleLayoutModule

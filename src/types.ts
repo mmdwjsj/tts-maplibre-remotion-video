@@ -71,6 +71,11 @@ export type ProjectData = {
    */
   postscriptGap?: number | string;
   /**
+   * 附言三行整体水平平移（px，来自网页「附言整体平移」框）：正数右移、负数
+   * 左移；缺省 / 非法回落 titleLayout.ts 的 POSTSCRIPT_OFFSET_X（默认 5）。
+   */
+  postscriptOffsetX?: number | string;
+  /**
    * 标题三行各自的字体大小（px，来自网页每行右侧的字号框）。
    * 按 head/core/sub 取值；缺省 / 非法回落 TITLE_UNIFORM_FONT。
    */

@@ -322,7 +322,7 @@
       margin: 0;
       cursor: pointer;
     }
-    /* 附言三行（左）+ 与标题间隔距离（右）：横向并排，右侧单独一个数字框，
+    /* 附言三行（左）+ 与标题间隔距离 / 附言整体平移（右两个并排）：横向并排，
        避免附言设置与标题设置上下挤在一起；窄屏时右侧框自动换行。 */
     .title-field .postscript-row {
       display: flex;
@@ -354,22 +354,27 @@
       margin: 0;
       text-align: center;
     }
-    .title-field .postscript-gap-field {
+    /* 右侧两个并排的数字框：「与标题间隔距离」+「附言整体平移」。 */
+    .title-field .postscript-gap-field,
+    .title-field .postscript-offset-field {
       flex: 0 0 130px;
       display: flex;
       flex-direction: column;
       gap: 4px;
     }
-    .title-field .postscript-gap-field label {
+    .title-field .postscript-gap-field label,
+    .title-field .postscript-offset-field label {
       margin: 0;
       line-height: 1.3;
     }
-    .title-field .postscript-gap-field input {
+    .title-field .postscript-gap-field input,
+    .title-field .postscript-offset-field input {
       width: 100%;
       box-sizing: border-box;
       margin: 0;
     }
-    .title-field .postscript-gap-field .hint {
+    .title-field .postscript-gap-field .hint,
+    .title-field .postscript-offset-field .hint {
       margin: 0;
       line-height: 1.3;
     }
@@ -1471,8 +1476,9 @@
         </div>
 
         <!-- 附言：标题条带下方、右对齐、不在条带上；三行都可空可删。
-             每行右侧数字框单独调字体大小（默认 22）；最右侧「与标题间隔距离」
-             控制附言三行与标题三行之间的距离。 -->
+             每行右侧数字框单独调字体大小（默认 22）；右侧「与标题间隔距离」
+             控制附言与标题的垂直间距，旁边的「附言整体平移」控制三行左右
+             （正数右移 / 负数左移，默认 5px）。 -->
         <div class="field title-field">
           <label>附言 <span class="label-note">（条带下方、右对齐，三行都可空；每行右侧数字框 = 字体大小 px）</span></label>
           <div class="postscript-row">
@@ -1494,6 +1500,11 @@
               <label for="postscriptGap">与标题间隔距离（px）</label>
               <input id="postscriptGap" data-title-input type="number" min="0" max="600" step="1" value="180" />
               <div class="hint">附言三行与标题三行之间的间距，默认 180px</div>
+            </div>
+            <div class="postscript-offset-field">
+              <label for="postscriptOffsetX">附言整体平移（px）</label>
+              <input id="postscriptOffsetX" data-title-input type="number" min="-600" max="600" step="1" value="5" />
+              <div class="hint">正数右移 / 负数左移，默认 5px</div>
             </div>
           </div>
         </div>
@@ -2570,8 +2581,8 @@
 
     /* ------------------------------------------------------------------ *
      * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离 +
-     * 六行各自的字体大小。三行都可空，空行不占位；附言默认首行「数据来源」；
-     * 字号默认标题 68 / 附言 22，间距默认 180px。
+     * 附言整体平移 + 六行各自的字体大小。三行都可空，空行不占位；附言默认
+     * 首行「数据来源」；字号默认标题 68 / 附言 22，间距 180px，平移 5px。
      * 预览与生成请求共用 titleState()，服务端按共享 titleLayout.ts 算版面。
      * ------------------------------------------------------------------ */
     const TITLE_SETTINGS_KEY = "thailand-ranking.title.v1";
@@ -2584,6 +2595,7 @@
       ps2: "",
       ps3: "",
       psGap: "180",
+      psOffsetX: "5",
       headSize: "68",
       coreSize: "68",
       subSize: "68",
@@ -2600,6 +2612,7 @@
       ps2: "#postscript2",
       ps3: "#postscript3",
       psGap: "#postscriptGap",
+      psOffsetX: "#postscriptOffsetX",
       headSize: "#titleHeadSize",
       coreSize: "#titleCoreSize",
       subSize: "#titleSubSize",
@@ -2657,6 +2670,8 @@
       ],
       // 附言三行与标题三行之间的间距（px）；服务端按共享模块规整后生效。
       postscriptGap: $("#postscriptGap").value,
+      // 附言三行整体水平平移（px）：正数右移 / 负数左移，规整后生效。
+      postscriptOffsetX: $("#postscriptOffsetX").value,
       // 兼容：timeline.title / 旧 props 的单标题回退用核心行。
       title: $("#titleCore").value.trim(),
     });
@@ -3027,7 +3042,10 @@
         }
         // 附言：条带下方、右对齐、不在条带上；白色细描边当 halo。
         let psTop = bandTop + bandH + (Number(preview.postscriptGap) || 0);
-        const psRight = W - (Number(preview.postscriptSidePadding) || 0);
+        // 右对齐锚点 + 整体平移：正数右移 / 负数左移，与成片 translateX 同源。
+        const psRight =
+          W - (Number(preview.postscriptSidePadding) || 0) +
+          (Number(preview.postscriptOffsetX) || 0);
         (Array.isArray(layout.postscript) ? layout.postscript : []).forEach((line) => {
           const lh = Number(line.lineHeight) || 0;
           const fs = Number(line.fontSize) || 0;

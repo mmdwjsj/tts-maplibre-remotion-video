@@ -74,7 +74,11 @@ import {
   POSTSCRIPT_GAP,
   POSTSCRIPT_GAP_MIN,
   POSTSCRIPT_GAP_MAX,
+  POSTSCRIPT_OFFSET_X,
+  POSTSCRIPT_OFFSET_X_MIN,
+  POSTSCRIPT_OFFSET_X_MAX,
   normalizePostscriptGap,
+  normalizePostscriptOffsetX,
   normalizeFontSize,
   normalizeTitleFontSizes,
   normalizePostscriptFontSizes,
@@ -1862,6 +1866,34 @@ test('标题：与标题间隔距离可配置，默认 50 且联动总高', () =
   assert.equal(noPs.totalHeight, noPs.bandHeight, '没有附言时间距不计入总高');
 });
 
+test('标题：附言整体平移可配置，默认 5、可负、不影响总高', () => {
+  assert.equal(POSTSCRIPT_OFFSET_X, 5, '共享模块兜底常量 5');
+  assert.equal(normalizePostscriptOffsetX(undefined), 5);
+  assert.equal(normalizePostscriptOffsetX(''), 5);
+  assert.equal(normalizePostscriptOffsetX('   '), 5);
+  assert.equal(normalizePostscriptOffsetX('abc'), 5);
+  assert.equal(normalizePostscriptOffsetX(Number.NaN), 5);
+  assert.equal(normalizePostscriptOffsetX(80), 80, '正数右移');
+  assert.equal(normalizePostscriptOffsetX('-80'), -80, '负数左移：保留符号');
+  assert.equal(normalizePostscriptOffsetX('12.6'), 13, '四舍五入取整');
+  assert.equal(normalizePostscriptOffsetX(-99999), POSTSCRIPT_OFFSET_X_MIN, '超负夹到下限');
+  assert.equal(normalizePostscriptOffsetX(99999), POSTSCRIPT_OFFSET_X_MAX, '超大夹到上限');
+
+  const base = {
+    titleLines: {head: '', core: 'ABC', sub: ''},
+    postscript: ['数据来源'],
+  };
+  const d0 = resolveTitleLayout(base);
+  const dRight = resolveTitleLayout({...base, postscriptOffsetX: '120'});
+  const dLeft = resolveTitleLayout({...base, postscriptOffsetX: -120});
+  assert.equal(d0.postscriptOffsetX, 5, '缺省用默认 5');
+  assert.equal(dRight.postscriptOffsetX, 120, '正数生效');
+  assert.equal(dLeft.postscriptOffsetX, -120, '负数生效');
+  assert.equal(dRight.totalHeight, d0.totalHeight, '平移不影响整组总高');
+  assert.equal(dLeft.totalHeight, d0.totalHeight, '负向平移同样不影响总高');
+  assert.equal(dRight.postscriptGap, d0.postscriptGap, '平移与垂直间距互不干扰');
+});
+
 test('标题：内容过长自动缩字号，保守 em 估宽保证缩后不超屏', () => {
   const maxWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
   assert.equal(
@@ -2016,7 +2048,7 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   // 网页：三行标题 + 颜色框 + 附言三输入框 + 六行字号框 + 间距框 + 状态持久化。
   for (const id of [
     'titleHead', 'titleCore', 'titleSub', 'titleSubColor',
-    'postscript1', 'postscript2', 'postscript3', 'postscriptGap',
+    'postscript1', 'postscript2', 'postscript3', 'postscriptGap', 'postscriptOffsetX',
     'titleHeadSize', 'titleCoreSize', 'titleSubSize',
     'postscript1Size', 'postscript2Size', 'postscript3Size',
   ]) {
@@ -2092,6 +2124,26 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     '渲染端把项目参数交给 resolveTitleLayout');
   assert.ok(/export const normalizePostscriptGap/.test(placement),
     '共享模块提供间距规整');
+  // 「附言整体平移」：网页输入框 → 两个请求 → 共享模块规整 → 预览 / 产物 /
+  // 成片，全链路同源（正数右移 / 负数左移）。
+  assert.ok(html.includes('id="postscriptOffsetX"'), '网页有「附言整体平移」输入框');
+  assert.ok(html.includes('min="-600"'), '平移框允许填负数');
+  assert.ok(html.includes('postscriptOffsetX: $("#postscriptOffsetX").value'),
+    '预览与生成请求共用 titleState 带上平移');
+  assert.ok((server.match(/postscriptOffsetX: body.postscriptOffsetX/g) || []).length >= 2,
+    '预览与生成的 resolveTitleLayout 都消费平移');
+  assert.ok(server.includes('postscriptOffsetX: titleLayout.postscriptOffsetX'),
+    '预览下发规整后实际生效的平移');
+  assert.ok((server.match(/postscriptOffsetX: titleLayout/g) || []).length >= 3,
+    'timeline / renderProps / titlePreview 都写入平移');
+  assert.ok(video.includes('translateX(${titleLayout.postscriptOffsetX}px)'),
+    '成片附言块按平移整体位移');
+  assert.ok(video.includes('postscriptOffsetX: project.postscriptOffsetX'),
+    '渲染端把项目参数交给 resolveTitleLayout');
+  assert.ok(html.includes('preview.postscriptOffsetX'),
+    '预览把平移加到右对齐锚点 psRight');
+  assert.ok(placement.includes('export const normalizePostscriptOffsetX'),
+    '共享模块提供平移规整');
   // 六行字体大小：网页输入框 → 两个请求 → 共享模块规整 → 产物 / 渲染端同源。
   assert.ok(/titleFontSizes: \{/.test(html) && /postscriptFontSizes: \[/.test(html),
     '预览与生成请求都带六行字号');
