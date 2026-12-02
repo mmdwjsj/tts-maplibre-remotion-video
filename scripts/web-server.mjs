@@ -1051,6 +1051,8 @@ const server = http.createServer(async (req, res) => {
             titleSubColor: body.titleSubColor,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
+            titleFontSizes: body.titleFontSizes,
+            postscriptFontSizes: body.postscriptFontSizes,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1318,6 +1320,8 @@ const server = http.createServer(async (req, res) => {
             titleSubColor: body.titleSubColor,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
+            titleFontSizes: body.titleFontSizes,
+            postscriptFontSizes: body.postscriptFontSizes,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1572,6 +1576,13 @@ const server = http.createServer(async (req, res) => {
           : undefined,
         // 附言与标题的间距（px）：回查这次成片实际生效的值。
         postscriptGap: titleLayout?.postscriptGap ?? undefined,
+        // 六行各自的字体大小（px）：回查这次成片实际用的字号设置。
+        titleFontSizes: titleLayoutModule
+          ? titleLayoutModule.normalizeTitleFontSizes(body.titleFontSizes)
+          : undefined,
+        postscriptFontSizes: titleLayoutModule
+          ? titleLayoutModule.normalizePostscriptFontSizes(body.postscriptFontSizes)
+          : undefined,
         outputName,
         fps,
         width,
@@ -1721,6 +1732,14 @@ const server = http.createServer(async (req, res) => {
             : undefined,
           // 附言与标题的间距（px）：渲染端 resolveTitleLayout 按它排附言。
           postscriptGap: titleLayout?.postscriptGap ?? undefined,
+          // 六行各自的字体大小（px）：渲染端 resolveTitleLayout 按它定每行字号，
+          // 超长内容仍自动缩字，绝不超屏。
+          titleFontSizes: titleLayoutModule
+            ? titleLayoutModule.normalizeTitleFontSizes(body.titleFontSizes)
+            : undefined,
+          postscriptFontSizes: titleLayoutModule
+            ? titleLayoutModule.normalizePostscriptFontSizes(body.postscriptFontSizes)
+            : undefined,
           // 项目级单位只作兜底：网页表格里每行自定义的单位在 rankings 里，
           // 由 ThailandMap 优先取用。外部 API 只传顶层 unit 时仍然生效。
           unit: String(body.unit ?? ""),

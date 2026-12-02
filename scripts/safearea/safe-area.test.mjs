@@ -68,11 +68,16 @@ import {
   TITLE_SIDE_PADDING,
   TITLE_BAND_PADDING_Y,
   TITLE_MIN_FONT,
+  FONT_SIZE_MIN,
+  FONT_SIZE_MAX,
   POSTSCRIPT_BASE_FONT,
   POSTSCRIPT_GAP,
   POSTSCRIPT_GAP_MIN,
   POSTSCRIPT_GAP_MAX,
   normalizePostscriptGap,
+  normalizeFontSize,
+  normalizeTitleFontSizes,
+  normalizePostscriptFontSizes,
   normalizeSubColor,
   normalizeTitleLines,
   normalizePostscript,
@@ -1823,7 +1828,7 @@ test('标题：只留核心 / 只留附言时行数与条带高度正确', () =>
 
 test('标题：与标题间隔距离可配置，默认 50 且联动总高', () => {
   // 规整：空白 / 非法 / 缺省都回落默认 50，number 与数字字符串等价。
-  assert.equal(POSTSCRIPT_GAP, 50, '网页默认 50px');
+  assert.equal(POSTSCRIPT_GAP, 50, '共享模块兜底常量 50（网页输入框已由用户调到 180）');
   assert.equal(normalizePostscriptGap(undefined), 50);
   assert.equal(normalizePostscriptGap(''), 50);
   assert.equal(normalizePostscriptGap('   '), 50);
@@ -1889,42 +1894,82 @@ test('标题：内容过长自动缩字号，保守 em 估宽保证缩后不超�
   );
 });
 
-test('标题：三行字号严格一致，最长行决定整组一起缩小', () => {
+test('标题：每行字号可单独配置，缺省时三行仍等大', () => {
   const maxWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
-  // 三行都短：三行都用统一基础字号，头 / 核心 / 次级完全等大。
+  // 不填字号：三行都用统一基础字号 68，保持三行等大的默认观感。
   const short = resolveTitleLayout({
     titleLines: {head: 'DATA', core: 'THAILAND', sub: 'TOP 5'},
   });
-  assert.equal(short.lines.length, 3);
   assert.deepEqual(
     short.lines.map((l) => l.fontSize),
     [TITLE_UNIFORM_FONT, TITLE_UNIFORM_FONT, TITLE_UNIFORM_FONT],
-    '三行严格等大（修「第三行 TOP 比第二行小」）',
+    '不填字号时三行默认等大',
   );
-  assert.equal(
-    new Set(short.lines.map((l) => l.lineHeight)).size,
-    1,
-    '三行行高也一致',
+  assert.equal(new Set(short.lines.map((l) => l.lineHeight)).size, 1);
+
+  // 每行单独指定：各用各的字号，不再被最长行拉平。
+  const custom = resolveTitleLayout({
+    titleLines: {head: 'HEAD', core: 'CORE', sub: 'TOP'},
+    titleFontSizes: {head: 40, core: '90', sub: 30},
+  });
+  assert.deepEqual(
+    custom.lines.map((l) => l.fontSize),
+    [40, 90, 30],
+    '三行各自用自己填的字号',
+  );
+  assert.deepEqual(
+    custom.lines.map((l) => l.lineHeight),
+    [40, 90, 30].map((fs) => Math.round(fs * TITLE_LINE_HEIGHT_RATIO)),
+    '行高按各自字号算，条带高度随之变化',
   );
 
-  // 核心行超长：整组取最小可容字号，三行仍严格等大且都不超屏。
+  // 每行独立缩字：核心行超长只缩自己，两行短文本保持 68。
   const longCore = 'A'.repeat(50);
   const mixed = resolveTitleLayout({
     titleLines: {head: 'H', core: longCore, sub: 'TOP'},
   });
   const sizes = mixed.lines.map((l) => l.fontSize);
-  assert.equal(new Set(sizes).size, 1, '跨行长文本也不能出现一行大一行小');
-  assert.ok(sizes[0] < TITLE_UNIFORM_FONT, '最长行触发整组缩小');
-  const fitted = fitFontSize(longCore, TITLE_UNIFORM_FONT, maxWidth);
-  assert.equal(sizes[0], fitted, '整组字号 = 最长行的 fit 结果');
-  assert.ok(estimateTextEm(longCore) * sizes[0] <= maxWidth, '最长行缩后不超屏');
+  assert.equal(sizes[0], TITLE_UNIFORM_FONT, '短头行不被长核心行拖小');
+  assert.equal(sizes[2], TITLE_UNIFORM_FONT, '短次级行不被长核心行拖小');
+  assert.ok(sizes[1] < TITLE_UNIFORM_FONT, '只有超长的核心行缩小');
+  assert.ok(estimateTextEm(longCore) * sizes[1] <= maxWidth, '缩后仍不超屏');
+});
 
-  // 次级行超长同理：不会再有「次级天生比核心小」的问题。
-  const longSub = resolveTitleLayout({
-    titleLines: {head: '', core: 'CORE', sub: 'B'.repeat(45)},
+test('附言：每行字号按原始行号对应，空行不占位也不错位', () => {
+  const layout = resolveTitleLayout({
+    titleLines: {core: 'TITLE'},
+    postscript: ['第一行', '', '第三行'],
+    postscriptFontSizes: ['40', '99', 18],
   });
-  assert.equal(new Set(longSub.lines.map((l) => l.fontSize)).size, 1);
-  assert.ok(longSub.lines.every((l) => l.fontSize < TITLE_UNIFORM_FONT));
+  assert.deepEqual(
+    layout.postscript.map((l) => l.text),
+    ['第一行', '第三行'],
+    '空行不占位',
+  );
+  assert.deepEqual(
+    layout.postscript.map((l) => l.fontSize),
+    [40, 18],
+    '第 3 行仍用自己那个字号（不会被第 2 行的空行挤位错配）',
+  );
+  const defaultSizes = resolveTitleLayout({
+    titleLines: {core: 'TITLE'},
+    postscript: ['数据来源'],
+  });
+  assert.equal(defaultSizes.postscript[0].fontSize, POSTSCRIPT_BASE_FONT,
+    '不填字号回落附言基础字号');
+});
+
+test('字号框：规整范围、非法回落、缺省回落', () => {
+  assert.equal(normalizeFontSize(80, 68), 80);
+  assert.equal(normalizeFontSize('80', 68), 80);
+  assert.equal(normalizeFontSize('42.6', 68), 43, '四舍五入取整');
+  assert.equal(normalizeFontSize('', 68), 68, '空白回落该行默认');
+  assert.equal(normalizeFontSize('abc', 68), 68, '非数字回落该行默认');
+  assert.equal(normalizeFontSize(Number.NaN, 68), 68);
+  assert.equal(normalizeFontSize(-5, 68), FONT_SIZE_MIN, '负值夹到下限');
+  assert.equal(normalizeFontSize(9999, 68), FONT_SIZE_MAX, '超大值夹到上限');
+  assert.deepEqual(normalizeTitleFontSizes(undefined), {head: 68, core: 68, sub: 68});
+  assert.deepEqual(normalizePostscriptFontSizes(undefined), [22, 22, 22]);
 });
 
 test('标题：次级颜色可自调，非法值回落橙；旧 title/subtitle 兼容', () => {
@@ -1968,10 +2013,12 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     path.join(root, 'src', 'video', 'layout', 'titleLayout.ts'), 'utf8',
   );
 
-  // 网页：三行标题 + 颜色框 + 附言三输入框 + 状态持久化 + 两个请求都带字段。
+  // 网页：三行标题 + 颜色框 + 附言三输入框 + 六行字号框 + 间距框 + 状态持久化。
   for (const id of [
     'titleHead', 'titleCore', 'titleSub', 'titleSubColor',
     'postscript1', 'postscript2', 'postscript3', 'postscriptGap',
+    'titleHeadSize', 'titleCoreSize', 'titleSubSize',
+    'postscript1Size', 'postscript2Size', 'postscript3Size',
   ]) {
     assert.ok(new RegExp(`id="${id}"`).test(html), `缺少 #${id}`);
   }
@@ -1983,6 +2030,8 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   );
   assert.ok(/titleLayout,/.test(html) && /titlePreview,/.test(html), '预览要消费服务端下发的版面');
   assert.ok(/const titleSvg = /.test(html), '预览要按版面画条带/三行/附言');
+  assert.ok((html.match(/font-size="\$\{fs\}"/g) || []).length >= 2,
+    '预览标题行与附言行都逐行读取 line.fontSize，字号框改动能实时看到');
   assert.ok(/@font-face[\s\S]{0,220}Kanit-Bold\.ttf/.test(html), '预览页要加载 Kanit');
   assert.ok(/stroke: #c7d3db/.test(html), '预览府界与 theme 同源');
   assert.ok(/fill="rgb\(\$\{c\.slice/.test(html),
@@ -1991,14 +2040,15 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   // 共享模块：唯一一份排版定义。
   assert.ok(/export const resolveTitleLayout/.test(placement));
   assert.ok(/export const fitFontSize/.test(placement));
-  assert.ok(/TITLE_UNIFORM_FONT/.test(placement), '统一基础字号常量');
-  assert.ok(/uniformFontSize/.test(placement), '整组统一字号（三行等大）');
+  assert.ok(/TITLE_UNIFORM_FONT/.test(placement), '统一基础字号常量（缺省时三行等大）');
+  assert.ok(/normalizeTitleFontSizes/.test(placement), '标题每行独立字号规整');
+  assert.ok(/normalizePostscriptFontSizes/.test(placement), '附言每行独立字号规整');
+  assert.ok(/titleSizes\[key\]/.test(placement), '每行用自己那个字号框的值');
+  assert.ok(/postscriptSlots/.test(placement), '附言按原始行号取字号（空行不错位）');
   assert.ok(/estimateTextEm/.test(placement), '保守 em 估宽（修双重折扣漏缩）');
   assert.ok(!/export const TITLE_CHAR_WIDTH/.test(placement), '旧的双重折扣系数不再导出');
   assert.ok(!/export const visualLength/.test(placement), '旧的视觉长度折算不再导出');
   assert.ok(!/length \* TITLE_CHAR_WIDTH \* base/.test(placement), '旧的双重折扣公式必须移除');
-  assert.ok(/Math\.min\(/.test(placement) && /presentKeys\.map/.test(placement),
-    '整组字号取各行 fit 的最小值');
   assert.ok(/bandPaddingY/.test(server), '服务端下发条带内边距');
   assert.ok(/preview\.bandPaddingY/.test(html), '预览按内边距垂直居中');
 
@@ -2009,6 +2059,12 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   assert.ok(/import "\.\/fonts"/.test(video), '成片要加载 Kanit');
   assert.ok(/staticFile\(file\)/.test(fonts), '字体走 Remotion staticFile');
   assert.ok(/theme\.readoutInk/.test(map), '成片读数改深蓝');
+  // 片尾：全图 / 全部读数回来的那一刻，标题与附言重新淡入，首尾都带标题。
+  assert.ok(/finaleTitleOpacity/.test(video), '片尾有独立的标题淡入曲线');
+  assert.ok(/Math\.max\(introTitleOpacity, finaleTitleOpacity\)/.test(video),
+    '开场淡出与片尾淡入取 max，中间逐府解说段隐藏');
+  assert.ok(/timeline\.finaleAt, timeline\.finaleAt \+ TITLE_FADE_FRAMES/.test(video),
+    '片尾淡入从 finaleAt 起、与全部读数回来同步');
 
   // 服务端：预览下发、生成写 props/timeline、审计按真实高度。
   assert.ok(/titleLayoutModule = await import/.test(server), '服务端加载共享模块');
@@ -2036,5 +2092,15 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     '渲染端把项目参数交给 resolveTitleLayout');
   assert.ok(/export const normalizePostscriptGap/.test(placement),
     '共享模块提供间距规整');
+  // 六行字体大小：网页输入框 → 两个请求 → 共享模块规整 → 产物 / 渲染端同源。
+  assert.ok(/titleFontSizes: \{/.test(html) && /postscriptFontSizes: \[/.test(html),
+    '预览与生成请求都带六行字号');
+  assert.ok((server.match(/titleFontSizes: body\.titleFontSizes/g) || []).length >= 2,
+    '预览与生成的 resolveTitleLayout 都消费标题字号');
+  assert.ok(/normalizeTitleFontSizes/.test(server) && /normalizePostscriptFontSizes/.test(server),
+    'timeline 与 renderProps 写入规整后的字号');
+  assert.ok(/titleFontSizes: project\.titleFontSizes/.test(video) &&
+    /postscriptFontSizes: project\.postscriptFontSizes/.test(video),
+    '渲染端把项目字号交给 resolveTitleLayout');
   assert.ok(/"\.ttf": "font\/ttf"/.test(server), '字体静态路由有正确 MIME');
 });

@@ -70,6 +70,20 @@ export type ProjectData = {
    * 缺省 / 非法回落 titleLayout.ts 的 POSTSCRIPT_GAP（默认 50）。
    */
   postscriptGap?: number | string;
+  /**
+   * 标题三行各自的字体大小（px，来自网页每行右侧的字号框）。
+   * 按 head/core/sub 取值；缺省 / 非法回落 TITLE_UNIFORM_FONT。
+   */
+  titleFontSizes?: {
+    head?: number | string;
+    core?: number | string;
+    sub?: number | string;
+  };
+  /**
+   * 附言三行各自的字体大小（px，按原始行号）；缺省 / 非法回落
+   * POSTSCRIPT_BASE_FONT。空行不占位，但字号仍按原始行号对应。
+   */
+  postscriptFontSizes?: (number | string)[];
   unit?: string;
   locale: 'en' | 'th' | 'zh';
   rankings: RankingDatum[];

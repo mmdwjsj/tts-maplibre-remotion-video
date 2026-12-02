@@ -7,11 +7,11 @@
  *  - 头（head）  ：Kanit Bold(700)      深蓝 #123B67
  *  - 核心（core）：Kanit Bold(700)      深蓝 #123B67
  *  - 次级（sub） ：Kanit ExtraBold(800) 橙 #F28C28（默认，可由颜色框自调）
- *  - 三行都水平居中、**字号严格一致**（统一 TITLE_UNIFORM_FONT），任一行为空
- *    则该行不占位；三行全空则不画白色条带。
- *  - 内容过长时三行**整组一起自动缩小字号**（取最长行能放下的字号，见
- *    fitFontSize / estimateTextEm）：始终等大、单行不换行、不超出屏幕、
- *    也不会被容器裁掉。
+ *  - 三行都水平居中；每行右侧各有「字体大小」框，可单独调字号（默认统一
+ *    TITLE_UNIFORM_FONT = 68，即不调时三行仍等大）；任一行为空则该行不占位，
+ *    三行全空则不画白色条带。
+ *  - 每行以自己填的字号为基础上限，内容过长时**该行单独自动缩小**（见
+ *    fitFontSize / estimateTextEm）：单行不换行、不超出屏幕、不被容器裁掉。
  *  - 白色条带：40% 不透明度，宽度 = 整个视频屏幕宽（1080），高度 = 三行
  *    实际内容高 + 上下内边距；它只是背景，不参与安全区元素审计。
  *  - 附言：条带下方、右对齐、不在条带上；三行都可空可删，空行不占位。
@@ -70,6 +70,12 @@ export const TITLE_BASE_FONT = {
 } as const;
 /** 缩字下限：再长也不能小于这个字号（配合容器 overflow 兜底，绝不超屏）。 */
 export const TITLE_MIN_FONT = 16;
+/**
+ * 网页每行右侧「字体大小」框的允许范围。缺省 / 非法值回落到该行的基础字号
+ * （标题 TITLE_UNIFORM_FONT、附言 POSTSCRIPT_BASE_FONT），标题与附言共用。
+ */
+export const FONT_SIZE_MIN = 8;
+export const FONT_SIZE_MAX = 200;
 /** 行高系数：行高 = 字号 × 该系数。 */
 export const TITLE_LINE_HEIGHT_RATIO = 1.18;
 /** 条带内文字左右留白（决定 fitFontSize 的可用宽度）。 */
@@ -148,6 +154,10 @@ export type TitleLayoutInput = {
   postscript?: unknown;
   /** 附言与标题条带的间距（px）；缺省 / 非法回落 POSTSCRIPT_GAP。 */
   postscriptGap?: unknown;
+  /** 标题三行各自的字体大小（网页每行右侧的字号框，按 head/core/sub 取值）。 */
+  titleFontSizes?: unknown;
+  /** 附言三行各自的字体大小（按原始行号，最多 3 个）。 */
+  postscriptFontSizes?: unknown;
   /** 兼容旧 props：没给 titleLines 时，把旧 title 当核心行、subtitle 当次级行。 */
   title?: unknown;
   subtitle?: unknown;
@@ -224,6 +234,59 @@ export const normalizePostscriptGap = (raw: unknown): number => {
   );
 };
 
+/**
+ * 单行「字体大小」框规整：接受 number 或数字字符串（网页 number input 的值是
+ * 字符串）。空白 / 非数字 / NaN / Infinity 回落该行默认字号；有效值四舍五入
+ * 取整并夹到 [FONT_SIZE_MIN, FONT_SIZE_MAX]。标题三行与附言三行共用这一套。
+ */
+export const normalizeFontSize = (raw: unknown, fallback: number): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return fallback;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(n)));
+};
+
+/** 标题三行字号框：按 head/core/sub 取值，缺省回落统一基础字号。 */
+export const normalizeTitleFontSizes = (
+  raw: unknown,
+): Record<TitleLineKey, number> => {
+  const source =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    head: normalizeFontSize(source.head, TITLE_UNIFORM_FONT),
+    core: normalizeFontSize(source.core, TITLE_UNIFORM_FONT),
+    sub: normalizeFontSize(source.sub, TITLE_UNIFORM_FONT),
+  };
+};
+
+/** 附言三行字号框：固定 3 个槽（按原始行号），缺省回落附言基础字号。 */
+export const normalizePostscriptFontSizes = (raw: unknown): number[] => {
+  const values = Array.isArray(raw) ? raw : [];
+  return [0, 1, 2].map((index) =>
+    normalizeFontSize(values[index], POSTSCRIPT_BASE_FONT),
+  );
+};
+
+/**
+ * 附言三行**保留空行槽位**：normalizePostscript 会过滤空行、把后面的行往前
+ * 挤，拿过滤后的 index 配字号会把「第 2 行的字号」错配到第 1 行。这里固定
+ * 返回 3 个字符串，空串表示那一行没填，字号按原始行号一一对应。
+ */
+const postscriptSlots = (raw: unknown): string[] => {
+  let values: unknown[];
+  if (Array.isArray(raw)) {
+    values = raw.slice(0, 3);
+  } else if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    values = [obj.line1, obj.line2, obj.line3];
+  } else {
+    values = [];
+  }
+  return [0, 1, 2].map((index) => asTrimmed(values[index]));
+};
+
 /* -------------------------------------------------------------------------- *
  * 字号自适应
  * -------------------------------------------------------------------------- */
@@ -274,41 +337,46 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     sub: subColor,
   };
   const maxTextWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
+  const titleSizes = normalizeTitleFontSizes(input.titleFontSizes);
 
   const presentKeys = (['head', 'core', 'sub'] as TitleLineKey[]).filter(
     (key) => rawLines[key],
   );
-  // 三行严格等大：每行先按统一基础字号算「能放下的最大字号」，取最小值作为
-  // 整组唯一字号。任一行过长 → 三行一起缩小；短行也保持同样大小，绝不会
-  // 一行大一行小。「大小一致」与「内容过长自动缩小 / 不超屏」同时成立。
-  // 字号只在这里算一次，渲染端 / 预览 / 安全区审计都读同一份 lines[].fontSize。
-  const uniformFontSize = presentKeys.length
-    ? Math.min(
-        ...presentKeys.map((key) =>
-          fitFontSize(rawLines[key] as string, TITLE_UNIFORM_FONT, maxTextWidth),
-        ),
-      )
-    : TITLE_UNIFORM_FONT;
-
-  const lines: ResolvedTitleLine[] = presentKeys.map((key) => ({
-    key,
-    text: rawLines[key] as string,
-    fontSize: uniformFontSize,
-    lineHeight: Math.round(uniformFontSize * TITLE_LINE_HEIGHT_RATIO),
-    color: colors[key],
-    fontWeight: TITLE_FONT_WEIGHTS[key],
-    fontFamily: TITLE_FONT_FAMILY,
-  }));
+  // 每行用自己那个字号框作为基础字号（缺省 = 68，三行默认仍等大），再各自过
+  // 一次 fitFontSize：放得下就用填的字号，放不下就单独缩到刚好装得下，绝不
+  // 超屏。字号只在这里算一次，渲染端 / 预览 / 安全区审计都读 lines[].fontSize。
+  const lines: ResolvedTitleLine[] = presentKeys.map((key) => {
+    const fontSize = fitFontSize(
+      rawLines[key] as string,
+      titleSizes[key],
+      maxTextWidth,
+    );
+    return {
+      key,
+      text: rawLines[key] as string,
+      fontSize,
+      lineHeight: Math.round(fontSize * TITLE_LINE_HEIGHT_RATIO),
+      color: colors[key],
+      fontWeight: TITLE_FONT_WEIGHTS[key],
+      fontFamily: TITLE_FONT_FAMILY,
+    };
+  });
 
   const bandHeight = lines.length
     ? lines.reduce((sum, line) => sum + line.lineHeight, 0) + 2 * TITLE_BAND_PADDING_Y
     : 0;
 
-  const postscript: ResolvedPostscriptLine[] = normalizePostscript(input.postscript).map(
-    (text) => {
+  // 附言按「原始行号」取字号：空行不占位，但第 2 行填的字号不会被第 1 行的
+  // 空行挤掉（normalizePostscript 会压缩数组，所以这里用保留槽位的版本）。
+  const psSlots = postscriptSlots(input.postscript);
+  const psSizes = normalizePostscriptFontSizes(input.postscriptFontSizes);
+  const postscript: ResolvedPostscriptLine[] = psSlots
+    .map((text, index) => ({text, base: psSizes[index]}))
+    .filter((slot) => slot.text)
+    .map(({text, base}) => {
       const fontSize = fitFontSize(
         text,
-        POSTSCRIPT_BASE_FONT,
+        base,
         TITLE_CANVAS_WIDTH - 2 * POSTSCRIPT_SIDE_PADDING,
       );
       return {
@@ -318,8 +386,7 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
         color: TITLE_COLORS.postscript,
         fontFamily: TITLE_FONT_FAMILY,
       };
-    },
-  );
+    });
   const postscriptHeight = postscript.reduce((sum, line) => sum + line.lineHeight, 0);
   const postscriptGap = normalizePostscriptGap(input.postscriptGap);
   // 有附言时才把间距计入总高：附言全空则条带下方不占位，间距也就不影响版面。

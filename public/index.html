@@ -334,11 +334,25 @@
       flex: 1 1 200px;
       min-width: 0;
     }
-    .title-field .postscript-lines input {
-      display: block;
-      width: 100%;
-      box-sizing: border-box;
+    /* 单行文字输入框 + 右侧「字体大小」数字框：文字框占满剩余宽度，
+       字号框固定窄宽，六个输入框（标题 3 + 附言 3）共用这一套。 */
+    .title-field .line-with-size {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       margin-bottom: 4px;
+    }
+    .title-field .line-with-size > input:first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      width: auto;
+      margin: 0;
+    }
+    .title-field .line-with-size > .size-input {
+      flex: 0 0 58px;
+      width: 58px;
+      margin: 0;
+      text-align: center;
     }
     .title-field .postscript-gap-field {
       flex: 0 0 130px;
@@ -1434,12 +1448,22 @@
 
       <div class="scroll-body">
         <!-- 视频标题：头 / 核心 / 次级三行，各占一行、都可空；空行不占位，
-             三行全空则不画 40% 白条带。内容过长由服务端自动缩字号，绝不超屏。 -->
+             三行全空则不画 40% 白条带。每行右侧数字框单独调字体大小（默认 68），
+             内容过长时该行仍自动缩字号，绝不超屏。 -->
         <div class="field title-field">
-          <label>视频标题 <span class="label-note">（头 / 核心 / 次级，三行都可空）</span></label>
-          <input id="titleHead" data-title-input placeholder="头（可空）" value="" />
-          <input id="titleCore" data-title-input placeholder="核心（可空）" value="THAILAND PROVINCE RANKING" />
-          <input id="titleSub" data-title-input placeholder="次级（可空）" value="" />
+          <label>视频标题 <span class="label-note">（头 / 核心 / 次级，三行都可空；右侧数字框 = 字体大小 px）</span></label>
+          <div class="line-with-size">
+            <input id="titleHead" data-title-input placeholder="头（可空）" value="" />
+            <input id="titleHeadSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="头的字体大小（px）" aria-label="头的字体大小" />
+          </div>
+          <div class="line-with-size">
+            <input id="titleCore" data-title-input placeholder="核心（可空）" value="THAILAND PROVINCE RANKING" />
+            <input id="titleCoreSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="核心的字体大小（px）" aria-label="核心的字体大小" />
+          </div>
+          <div class="line-with-size">
+            <input id="titleSub" data-title-input placeholder="次级（可空）" value="" />
+            <input id="titleSubSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="次级的字体大小（px）" aria-label="次级的字体大小" />
+          </div>
           <div class="color-row">
             <label for="titleSubColor">次级颜色</label>
             <input id="titleSubColor" data-title-input type="color" value="#F28C28" />
@@ -1447,14 +1471,24 @@
         </div>
 
         <!-- 附言：标题条带下方、右对齐、不在条带上；三行都可空可删。
-             右侧「与标题间隔距离」控制附言三行与标题三行之间的距离，默认 50px。 -->
+             每行右侧数字框单独调字体大小（默认 22）；最右侧「与标题间隔距离」
+             控制附言三行与标题三行之间的距离。 -->
         <div class="field title-field">
-          <label>附言 <span class="label-note">（条带下方、右对齐，三行都可空）</span></label>
+          <label>附言 <span class="label-note">（条带下方、右对齐，三行都可空；每行右侧数字框 = 字体大小 px）</span></label>
           <div class="postscript-row">
             <div class="postscript-lines">
-              <input id="postscript1" data-title-input placeholder="第 1 行（可空）" value="数据来源" />
-              <input id="postscript2" data-title-input placeholder="第 2 行（可空）" value="" />
-              <input id="postscript3" data-title-input placeholder="第 3 行（可空，可填时间）" value="" />
+              <div class="line-with-size">
+                <input id="postscript1" data-title-input placeholder="第 1 行（可空）" value="数据来源" />
+                <input id="postscript1Size" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="22" title="附言第 1 行的字体大小（px）" aria-label="附言第 1 行的字体大小" />
+              </div>
+              <div class="line-with-size">
+                <input id="postscript2" data-title-input placeholder="第 2 行（可空）" value="" />
+                <input id="postscript2Size" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="22" title="附言第 2 行的字体大小（px）" aria-label="附言第 2 行的字体大小" />
+              </div>
+              <div class="line-with-size">
+                <input id="postscript3" data-title-input placeholder="第 3 行（可空，可填时间）" value="" />
+                <input id="postscript3Size" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="22" title="附言第 3 行的字体大小（px）" aria-label="附言第 3 行的字体大小" />
+              </div>
             </div>
             <div class="postscript-gap-field">
               <label for="postscriptGap">与标题间隔距离（px）</label>
@@ -2535,8 +2569,9 @@
     );
 
     /* ------------------------------------------------------------------ *
-     * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离。
-     * 三行都可空，空行不占位；附言默认首行「数据来源」；间距默认 50px。
+     * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离 +
+     * 六行各自的字体大小。三行都可空，空行不占位；附言默认首行「数据来源」；
+     * 字号默认标题 68 / 附言 22，间距默认 180px。
      * 预览与生成请求共用 titleState()，服务端按共享 titleLayout.ts 算版面。
      * ------------------------------------------------------------------ */
     const TITLE_SETTINGS_KEY = "thailand-ranking.title.v1";
@@ -2548,7 +2583,13 @@
       ps1: "数据来源",
       ps2: "",
       ps3: "",
-      psGap: "50",
+      psGap: "180",
+      headSize: "68",
+      coreSize: "68",
+      subSize: "68",
+      ps1Size: "22",
+      ps2Size: "22",
+      ps3Size: "22",
     };
     const TITLE_INPUT_IDS = {
       head: "#titleHead",
@@ -2559,6 +2600,12 @@
       ps2: "#postscript2",
       ps3: "#postscript3",
       psGap: "#postscriptGap",
+      headSize: "#titleHeadSize",
+      coreSize: "#titleCoreSize",
+      subSize: "#titleSubSize",
+      ps1Size: "#postscript1Size",
+      ps2Size: "#postscript2Size",
+      ps3Size: "#postscript3Size",
     };
     let titleSettings = (() => {
       const out = { ...TITLE_SETTINGS_DEFAULTS };
@@ -2596,6 +2643,17 @@
         $("#postscript1").value,
         $("#postscript2").value,
         $("#postscript3").value,
+      ],
+      // 六行各自的字体大小（px）；服务端按共享模块规整后生效，超长仍自动缩字。
+      titleFontSizes: {
+        head: $("#titleHeadSize").value,
+        core: $("#titleCoreSize").value,
+        sub: $("#titleSubSize").value,
+      },
+      postscriptFontSizes: [
+        $("#postscript1Size").value,
+        $("#postscript2Size").value,
+        $("#postscript3Size").value,
       ],
       // 附言三行与标题三行之间的间距（px）；服务端按共享模块规整后生效。
       postscriptGap: $("#postscriptGap").value,

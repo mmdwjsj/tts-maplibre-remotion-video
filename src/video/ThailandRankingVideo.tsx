@@ -55,11 +55,12 @@ const DESIGN_HEIGHT = 1920;
 //
 // 2026-12-01：标题从单行 `<h1>` 改为「头 / 核心 / 次级」三行，压在一条 40%
 // 白色条带上（条带宽 = 整个屏幕宽、高 = 三行实际内容高），条带下方另有三行
-// 右对齐附言（不在条带上）。三行与附言都可空、空行不占位；三行**字号严格
-// 一致**，内容过长时由最长行决定、三行整组一起自动缩小以保证不超出屏幕
-// （见 titleLayout.ts 的 uniformFontSize）。整组仍沿用旧逻辑：中心落在核心框
-// 上 1/3 处，随开场白一起淡出。排版数值全部来自 `titleLayout.ts`，预览与
-// 安全区审计同源。
+// 右对齐附言（不在条带上）。三行与附言都可空、空行不占位；每行右侧各有字号
+// 框，可单独调字号（默认标题 68 / 附言 22，不调时三行仍等大），内容过长时
+// 该行单独自动缩小以保证不超屏（见 titleLayout.ts）。
+// 2026-12-02：片尾回到全图、全部读数一起回来（finaleAt）时，标题与附言重新
+// 淡入并保持到结束 —— 首尾全图都带标题，中间逐府解说段保持隐藏。
+// 排版数值全部来自 `titleLayout.ts`，预览与安全区审计同源。
 
 /** Frames the title takes to fade away once the opening line has been spoken. */
 const TITLE_FADE_FRAMES = 9;
@@ -291,9 +292,9 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
         : blendViewport(framingIntro, framingTarget, cameraProgress);
   }, [quad, quadShots, frame, framingIntro, framingTarget, cameraProgress]);
   const intro = spring({ frame, fps, config: { damping: 18, stiffness: 90 } });
-  // The title is only an intro card: it leaves the stage as soon as the opening
-  // line has been spoken, so it never competes with the map for attention.
-  const titleOpacity =
+  // 开场：标题卡随开场白淡出（没有开场白时按旧逻辑常驻），中间逐府解说段
+  // 不让它盖在地图上。
+  const introTitleOpacity =
     timeline.titleEndFrames > 0
       ? interpolate(
           frame,
@@ -305,6 +306,19 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
           { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
         )
       : 1;
+  // 片尾：镜头拉回泰国全图、全部排名读数一起回来（finaleAt）时，标题与附言
+  // 用同一组版面重新淡入并保持到结束。首尾全图都带标题，中间仍隐藏。
+  // 两条曲线取 max：开场 1→0、片尾 0→1，互不干扰，任何时刻只有一段生效。
+  const finaleTitleOpacity =
+    timeline.finaleAt > 0
+      ? interpolate(
+          frame,
+          [timeline.finaleAt, timeline.finaleAt + TITLE_FADE_FRAMES],
+          [0, 1],
+          { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+        )
+      : 0;
+  const titleOpacity = Math.max(introTitleOpacity, finaleTitleOpacity);
   const scale = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT);
 
   // 标题三行 + 附言三行的完整版面：行序列、整组统一自适应字号（三行等大）/
@@ -317,6 +331,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
         titleSubColor: project.titleSubColor,
         postscript: project.postscript,
         postscriptGap: project.postscriptGap,
+        titleFontSizes: project.titleFontSizes,
+        postscriptFontSizes: project.postscriptFontSizes,
         title: project.title,
         subtitle: project.subtitle,
       }),
@@ -325,6 +341,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       project.titleSubColor,
       project.postscript,
       project.postscriptGap,
+      project.titleFontSizes,
+      project.postscriptFontSizes,
       project.title,
       project.subtitle,
     ],
@@ -385,8 +403,9 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
           />
         </div>
         {/* 标题三行 + 40% 白条带 + 条带下方的附言三行。
-            整组中心沿用旧标题的「核心框上 1/3」位置，随开场白一起淡出。
-            行序列 / 逐行自适应字号 / 颜色 / 条带高度全部来自 `titleLayout`，
+            整组中心沿用旧标题的「核心框上 1/3」位置；开场随开场白淡出，片尾
+            全图时重新淡入（titleOpacity = max(开场曲线, 片尾曲线)）。
+            行序列 / 逐行可配置字号 / 颜色 / 条带高度全部来自 `titleLayout`，
             所以网页预览、安全区审计与 MP4 看到的是同一份版面。 */}
         {titleLayout.totalHeight > 0 ? (
           <header
