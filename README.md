@@ -122,11 +122,11 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 - 三行样式：头 = Kanit Bold(700) `#123B67`；核心 = Kanit Bold(700) `#123B67`；次级 = Kanit ExtraBold(800) 橙 `#F28C28`，并配一个颜色框可改第三行颜色。
 - 三行都水平居中且**字号严格一致**（统一 `TITLE_UNIFORM_FONT = 68` = 原「核心」大小，把原本偏小的头 40 / 次级 30 拉齐，修掉「第三行 TOP 比第二行小那么多」）；**空行不占行**，三行全空则不画条带。
 - 内容过长时**三行整组一起自动缩小**：`resolveTitleLayout` 让每行按统一基础字号各算一次 `fitFontSize`，取**最小值**作为三行唯一的 `fontSize`（由最长行决定），所以三行始终等大、一起缩、都不超屏。字宽用 `estimateTextEm` 按字符类别取偏保守上限（拉丁 0.68em / 空格 0.32em / 泰文·CJK 1.05em），缩后一定装得下、不会被 `overflow: hidden` 裁字；下限 16px，再长靠 overflow 兜底，**绝不超出屏幕**。旧的「visualLength×0.6」双重折扣只有真实字宽一半、长标题反而不缩被裁，已移除。
-- 白色条带：约 40% 不透明度、宽 = 整个视频屏幕宽（1080）、高 = 三行实际内容高 + 上下内边距；位置沿用旧标题「核心框上 1/3」的高度，中心对齐该点。
+- 白色条带：**不透明度可调** —— 「3 / 视频与 TTS 设置」里「条带透明度」数字框（0~1、step 0.05，默认 `0.4` 即历史 40% 白；0 = 全透明、1 = 全白实心）。宽 = 整个视频屏幕宽（1080）、高 = 三行实际内容高 + 上下内边距；位置沿用旧标题「核心框上 1/3」的高度，中心对齐该点。规整后的 `bandOpacity` / `bandColor` 由 `resolveTitleLayout` 统一输出，网页预览、安全区审计、成片同读一份；缺省 0.4 时与旧常量 `TITLE_COLORS.band` 逐字符一致，旧 props 逐像素不变。
 - 附言：条带**下方**、右对齐、**不在条带上**，深蓝 `#123B67` 配白色细描边；三行都可空，空行不占位。默认首行「数据来源」，后两行留空由用户填写（如时间）。
 - 标题 / 条带 / 附言是**片头卡**：随开场白一起淡出，片尾回到全图时不再出现；三者全空时整组不渲染。
 - 字体：Kanit Bold / ExtraBold 两个 TTF 放在 `public/fonts/`，渲染端用 `staticFile + delayRender + FontFace` 加载（`src/video/fonts.ts`），预览页用 CSS `@font-face` 引同一份文件，网页与 MP4 字体一致。
-- 排版数值只定义在 `src/video/layout/titleLayout.ts`（`resolveTitleLayout` / `fitFontSize` / `normalizeTitleLines` / `normalizePostscript` / `normalizeSubColor`）。`/api/framing/preview` 下发同一份 `titleLayout` 与条带配色常量，网页预览按它画三行 / 条带 / 附言；`/api/generate` 把 `titleLines` / `titleSubColor` / `postscript` 写进 `renderProps.project` 与 `timeline.json`；安全区审计的 `header:title` 矩形也按真实条带 + 附言高度计算 —— 四处同源。
+- 排版数值只定义在 `src/video/layout/titleLayout.ts`（`resolveTitleLayout` / `fitFontSize` / `normalizeTitleLines` / `normalizePostscript` / `normalizeSubColor` / `normalizeBandOpacity` / `bandColorFor`）。`/api/framing/preview` 下发同一份 `titleLayout` 与条带的 `bandColor` / `bandOpacity`，网页预览按它画三行 / 条带 / 附言；`/api/generate` 把 `titleLines` / `titleSubColor` / `bandOpacity` / `postscript` 写进 `renderProps.project` 与 `timeline.json`；安全区审计的 `header:title` 矩形也按真实条带 + 附言高度计算 —— 四处同源。
 - 兼容：旧 props / 外部 API 没给 `titleLines` 时，旧 `title` 落到「核心」行、`subtitle` 落到「次级」行，不白屏。
 
 单测：`npm run test:safe-area` 含「标题三行 / 白条带 / 附言三行」8 项（配色与统一字号常量、空行不占位、只留核心 / 只留附言、超长缩字号不超屏、**三行字号严格一致 + 最长行决定整组缩放**、次级颜色自调与旧 props 兼容、附言规整、UI / 预览 / 成片 / 服务端 / 字体 / 配色静态同源断言）。

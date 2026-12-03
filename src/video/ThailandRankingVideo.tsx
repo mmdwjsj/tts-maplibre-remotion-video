@@ -53,8 +53,9 @@ const DESIGN_HEIGHT = 1920;
 // container size in SVG user units, so the resolved viewport is always computed
 // against the real container. Header and footer float above it.
 //
-// 2026-12-01：标题从单行 `<h1>` 改为「头 / 核心 / 次级」三行，压在一条 40%
-// 白色条带上（条带宽 = 整个屏幕宽、高 = 三行实际内容高），条带下方另有三行
+// 2026-12-01：标题从单行 `<h1>` 改为「头 / 核心 / 次级」三行，压在一条
+// 白色条带上（默认 40% 不透明度，2026-12-03 起网页可调；条带宽 = 整个屏幕
+// 宽、高 = 三行实际内容高），条带下方另有三行
 // 右对齐附言（不在条带上）。三行与附言都可空、空行不占位；每行右侧各有字号
 // 框，可单独调字号（默认标题 68 / 附言 22，不调时三行仍等大）。显式改过字号
 // 就以填的值为准、不再被自动缩字压回；没动过的行内容过长才自动缩小防超屏
@@ -322,6 +323,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       resolveTitleLayout({
         titleLines: project.titleLines,
         titleSubColor: project.titleSubColor,
+        bandOpacity: project.bandOpacity,
         postscript: project.postscript,
         postscriptGap: project.postscriptGap,
         postscriptOffsetX: project.postscriptOffsetX,
@@ -333,6 +335,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
     [
       project.titleLines,
       project.titleSubColor,
+      project.bandOpacity,
       project.postscript,
       project.postscriptGap,
       project.postscriptOffsetX,
@@ -397,7 +400,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
             framing={framing}
           />
         </div>
-        {/* 标题三行 + 40% 白条带 + 条带下方的附言三行。
+        {/* 标题三行 + 可调透明度的白条带 + 条带下方的附言三行。
             整组中心沿用旧标题的「核心框上 1/3」位置；只在开场显示，随开场白
             淡出，片尾回到全图时不重新出现（titleOpacity 在 finaleAt 后归零）。
             行序列 / 逐行可配置字号 / 颜色 / 条带高度全部来自 `titleLayout`，
@@ -421,7 +424,9 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
                 style={{
                   width: "100%",
                   height: titleLayout.bandHeight,
-                  background: TITLE_COLORS.band,
+                  // 条带透明度由网页「条带透明度」框决定，与预览 / 审计同源；
+                  // 缺省 0.4 时与旧的 TITLE_COLORS.band 是同一个字符串。
+                  background: titleLayout.bandColor,
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",

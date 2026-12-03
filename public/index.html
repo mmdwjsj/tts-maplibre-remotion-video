@@ -325,8 +325,18 @@
       align-items: center;
       gap: 8px;
       margin-top: 2px;
+      /* 「条带透明度」与次级颜色并排；窄屏时说明文字自动换行不挤出卡片。 */
+      flex-wrap: wrap;
     }
     .title-field .color-row label {
+      margin: 0;
+      white-space: nowrap;
+    }
+    .title-field .color-row input[type="number"] {
+      width: 78px;
+      margin: 0;
+    }
+    .title-field .color-row .hint {
       margin: 0;
       white-space: nowrap;
     }
@@ -860,7 +870,7 @@
     }
 
     /* 预览标题已改由 SVG 按服务端下发的 titleLayout 绘制（头/核心/次级三行
-       + 40% 白条带 + 附言三行），旧的「单行文本浮层」不再使用，保留节点仅为
+       + 可调透明度白条带 + 附言三行），旧的「单行文本浮层」不再使用，保留节点仅为
        兼容旧脚本引用，故直接隐藏。 */
     .preview-title {
       display: none;
@@ -1481,8 +1491,9 @@
 
       <div class="scroll-body">
         <!-- 视频标题：头 / 核心 / 次级三行，各占一行、都可空；空行不占位，
-             三行全空则不画 40% 白条带。每行右侧数字框单独调字体大小（默认 68），
-             内容过长时该行仍自动缩字号，绝不超屏。 -->
+             三行全空则不画白色条带。每行右侧数字框单独调字体大小（默认 68），
+             内容过长时该行仍自动缩字号，绝不超屏；「条带透明度」框调整白色
+             条带的不透明度（0~1，默认 0.4），预览与成片同源。 -->
         <div class="field title-field">
           <label>视频标题 <span class="label-note">（头 / 核心 / 次级，三行都可空；右侧数字框 = 字体大小 px）</span></label>
           <div class="line-with-size">
@@ -1500,6 +1511,9 @@
           <div class="color-row">
             <label for="titleSubColor">次级颜色</label>
             <input id="titleSubColor" data-title-input type="color" value="#F28C28" />
+            <label for="bandOpacity">条带透明度</label>
+            <input id="bandOpacity" data-title-input type="number" min="0" max="1" step="0.05" value="0.4" title="0 = 全透明，1 = 全白实心；默认 0.4" aria-label="标题条带透明度" />
+            <span class="hint">0 = 全透明，1 = 全白实心（默认 0.4，改完实时预览并写入成片）</span>
           </div>
         </div>
 
@@ -2608,9 +2622,10 @@
     );
 
     /* ------------------------------------------------------------------ *
-     * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离 +
-     * 附言整体平移 + 六行各自的字体大小。三行都可空，空行不占位；附言默认
-     * 首行「数据来源」；字号默认标题 68 / 附言 22，间距 180px，平移 5px。
+     * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 白色条带不透明度 + 附言三行 +
+     * 与标题间隔距离 + 附言整体平移 + 六行各自的字体大小。三行都可空，空行
+     * 不占位；附言默认首行「数据来源」；字号默认标题 68 / 附言 22，间距 180px，
+     * 平移 5px，条带透明度默认 0.4（0 = 全透明 / 1 = 全白实心）。
      * 另外复用同一条持久化 / 自动重拉预览通道带上「读数字号倍率」（默认 2），
      * 它在 UI 上位于「1 / 排名数据」工具条、语义属于读数而非标题。
      * 预览与生成请求共用 titleState()，服务端按共享模块算版面。
@@ -2621,6 +2636,8 @@
       core: "THAILAND PROVINCE RANKING",
       sub: "",
       subColor: "#F28C28",
+      // 标题白色条带不透明度：0 = 全透明，1 = 全白实心；0.4 = 历史默认 40% 白。
+      bandOpacity: "0.4",
       ps1: "数据来源",
       ps2: "",
       ps3: "",
@@ -2640,6 +2657,7 @@
       core: "#titleCore",
       sub: "#titleSub",
       subColor: "#titleSubColor",
+      bandOpacity: "#bandOpacity",
       ps1: "#postscript1",
       ps2: "#postscript2",
       ps3: "#postscript3",
@@ -2685,6 +2703,8 @@
         sub: $("#titleSub").value,
       },
       titleSubColor: $("#titleSubColor").value,
+      // 白色条带不透明度（0~1）；服务端按共享模块规整后，预览与成片同源。
+      bandOpacity: $("#bandOpacity").value,
       postscript: [
         $("#postscript1").value,
         $("#postscript2").value,
@@ -3038,7 +3058,7 @@
       };
 
       /**
-       * 标题三行 + 40% 白条带 + 附言三行：完全照服务端下发的 titleLayout 画，
+       * 标题三行 + 可调透明度白条带 + 附言三行：完全照服务端下发的 titleLayout 画，
        * 数值来自共享模块 titleLayout.ts，所以网页预览与 MP4 是同一份版面。
        * 坐标系 = viewport.stage（1080×1920 design canvas），条带通栏。
        * 行基线取「行盒中心 + 字号×0.35」，与共享模块的视觉中心口径一致。
@@ -3049,7 +3069,7 @@
         const bandH = Number(layout.bandHeight) || 0;
         const bandTop = centerY - bandH / 2;
         const parts = [];
-        // 40% 白条带：把 rgba 字符串拆成 fill + fill-opacity，SVG 兼容最好。
+        // 可调透明度白条带：把 rgba 字符串拆成 fill + fill-opacity，SVG 兼容最好。
         const rgba = /^rgba?\(([^)]+)\)$/i.exec(String(preview.band || ""));
         let bandAttrs = `fill="${escapeHtml(String(preview.band || "rgba(255,255,255,0.4)"))}"`;
         if (rgba) {
@@ -3139,7 +3159,7 @@
               ),
             )
           : labelSvg(labels, labelStyle)) +
-        // 标题三行 + 40% 白条带 + 附言：与成片同源，画在读数之上（成片里
+        // 标题三行 + 可调透明度白条带 + 附言：与成片同源，画在读数之上（成片里
         // header 也在地图之后渲染）。
         titleLayerSvg +
         // 安全区遮罩只在这里（网页预览）出现，且只有开关打开时才画。

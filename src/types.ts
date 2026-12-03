@@ -61,6 +61,12 @@ export type ProjectData = {
   /** 次级行颜色（网页颜色框），缺省 / 非法回落橙色 #F28C28。 */
   titleSubColor?: string;
   /**
+   * 标题白色条带的不透明度（网页「条带透明度」框）：0 = 全透明，1 = 全白
+   * 实心，缺省 / 非法回落 titleLayout.ts 的 TITLE_BAND_OPACITY（0.4）。
+   * 预览、安全区审计与成片都经 resolveTitleLayout 规整后读同一份 bandColor。
+   */
+  bandOpacity?: number | string;
+  /**
    * 标题条带下方的附言，最多三行、右对齐、不在条带上；空行不占位。
    * 网页默认值：第一行「数据来源」，后两行留空由用户自行填写（时间等）。
    */

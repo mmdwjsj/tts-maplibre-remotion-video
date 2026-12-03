@@ -1095,6 +1095,7 @@ const server = http.createServer(async (req, res) => {
         ? titleLayoutModule.resolveTitleLayout({
             titleLines: body.titleLines,
             titleSubColor: body.titleSubColor,
+            bandOpacity: body.bandOpacity,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
             postscriptOffsetX: body.postscriptOffsetX,
@@ -1195,7 +1196,14 @@ const server = http.createServer(async (req, res) => {
         // 预览画条带 / 附言要用的常量（配色、留白、间距），同样来自共享模块。
         titlePreview: titleLayoutModule
           ? {
-              band: titleLayoutModule.TITLE_COLORS.band,
+              // 条带透明度：用规整后实际生效的 bandColor / bandOpacity，而不是
+              // 写死的常量 —— 网页改了框，预览和成片才会一起变。缺省 0.4 时
+              // 与旧的 TITLE_COLORS.band 是同一个字符串，逐像素不变。
+              band:
+                titleLayout?.bandColor ?? titleLayoutModule.TITLE_COLORS.band,
+              bandOpacity:
+                titleLayout?.bandOpacity ??
+                titleLayoutModule.TITLE_BAND_OPACITY,
               postscriptHalo: titleLayoutModule.TITLE_COLORS.postscriptHalo,
               sidePadding: titleLayoutModule.TITLE_SIDE_PADDING,
               postscriptSidePadding:
@@ -1380,6 +1388,7 @@ const server = http.createServer(async (req, res) => {
         ? titleLayoutModule.resolveTitleLayout({
             titleLines: body.titleLines,
             titleSubColor: body.titleSubColor,
+            bandOpacity: body.bandOpacity,
             postscript: body.postscript,
             postscriptGap: body.postscriptGap,
             postscriptOffsetX: body.postscriptOffsetX,
@@ -1634,6 +1643,8 @@ const server = http.createServer(async (req, res) => {
             )
           : undefined,
         titleSubColor: titleLayout?.subColor ?? undefined,
+        // 条带不透明度：回查这次成片实际生效的值（缺省 0.4）。
+        bandOpacity: titleLayout?.bandOpacity ?? undefined,
         postscript: titleLayoutModule
           ? titleLayoutModule.normalizePostscript(body.postscript)
           : undefined,
@@ -1794,6 +1805,8 @@ const server = http.createServer(async (req, res) => {
               )
             : undefined,
           titleSubColor: titleLayout?.subColor ?? undefined,
+          // 条带不透明度：渲染端 resolveTitleLayout 按它拼 bandColor（缺省 0.4）。
+          bandOpacity: titleLayout?.bandOpacity ?? undefined,
           postscript: titleLayoutModule
             ? titleLayoutModule.normalizePostscript(body.postscript)
             : undefined,

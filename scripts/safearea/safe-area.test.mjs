@@ -90,6 +90,11 @@ import {
   normalizeSubColor,
   normalizeTitleLines,
   normalizePostscript,
+  TITLE_BAND_OPACITY,
+  TITLE_BAND_OPACITY_MIN,
+  TITLE_BAND_OPACITY_MAX,
+  normalizeBandOpacity,
+  bandColorFor,
   estimateTextEm,
   fitFontSize,
   resolveTitleLayout,
@@ -1936,6 +1941,45 @@ test('标题：三行样式 / 配色 / 字号常量符合拍板口径', () => {
   assert.equal(theme.provinceBorder, '#C7D3DB', '府界灰线调淡');
 });
 
+/* -------------------------------------------------------------------------- *
+ * 标题白色条带透明度（2026-12-03，网页可调）
+ * -------------------------------------------------------------------------- */
+
+test('条带透明度：规整、默认等价与版面输出', () => {
+  assert.equal(TITLE_BAND_OPACITY, 0.4, '默认仍是历史写死的 40% 白');
+  assert.equal(TITLE_BAND_OPACITY_MIN, 0);
+  assert.equal(TITLE_BAND_OPACITY_MAX, 1);
+  // 默认值必须与旧常量逐字符一致，旧 props / 没带字段的请求才能逐像素不变。
+  assert.equal(bandColorFor(TITLE_BAND_OPACITY), TITLE_COLORS.band,
+    '默认 0.4 与历史 TITLE_COLORS.band 完全等价');
+  assert.equal(normalizeBandOpacity(undefined), TITLE_BAND_OPACITY, '缺省回落 0.4');
+  assert.equal(normalizeBandOpacity(''), TITLE_BAND_OPACITY, '空白回落 0.4');
+  assert.equal(normalizeBandOpacity('abc'), TITLE_BAND_OPACITY, '非数字回落 0.4');
+  assert.equal(normalizeBandOpacity(null), TITLE_BAND_OPACITY, 'null 回落 0.4');
+  assert.equal(normalizeBandOpacity(NaN), TITLE_BAND_OPACITY, 'NaN 回落 0.4');
+  assert.equal(normalizeBandOpacity(Infinity), TITLE_BAND_OPACITY, 'Infinity 回落 0.4');
+  assert.equal(normalizeBandOpacity('0.85'), 0.85, '数字字符串（number input 的值）可用');
+  assert.equal(normalizeBandOpacity(0), 0, '0 = 全透明');
+  assert.equal(normalizeBandOpacity(1), 1, '1 = 全白实心');
+  assert.equal(normalizeBandOpacity(-3), 0, '负值夹到 0');
+  assert.equal(normalizeBandOpacity(99), 1, '超 1 夹到 1');
+  assert.equal(normalizeBandOpacity(0.30000000000000004), 0.3,
+    '保留两位小数，浮点噪声不写进产物');
+  // resolveTitleLayout 是唯一出口：预览 / 审计 / 成片都读它的 bandColor。
+  const base = resolveTitleLayout({titleLines: {core: 'TEST'}});
+  assert.equal(base.bandOpacity, 0.4, '缺省版面仍用 0.4');
+  assert.equal(base.bandColor, TITLE_COLORS.band, '缺省版面颜色逐像素不变');
+  const light = resolveTitleLayout({titleLines: {core: 'TEST'}, bandOpacity: '0.15'});
+  assert.equal(light.bandOpacity, 0.15);
+  assert.equal(light.bandColor, 'rgba(255, 255, 255, 0.15)');
+  const solid = resolveTitleLayout({titleLines: {core: 'TEST'}, bandOpacity: 1});
+  assert.equal(solid.bandColor, 'rgba(255, 255, 255, 1)');
+  // 透明度不改任何排版几何（条带高度 / 总高 / 行数），只改颜色。
+  assert.equal(light.bandHeight, base.bandHeight, '调透明度不改变条带高度');
+  assert.equal(light.totalHeight, base.totalHeight, '调透明度不改变总高');
+  assert.deepEqual(light.lines, base.lines, '调透明度不改变三行文字');
+});
+
 test('标题：空行不占位，三行全空不画条带', () => {
   const full = resolveTitleLayout({
     titleLines: {head: 'หัว', core: 'แกน', sub: 'รอง'},
@@ -2360,7 +2404,7 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
 
   // 网页：三行标题 + 颜色框 + 附言三输入框 + 六行字号框 + 间距框 + 状态持久化。
   for (const id of [
-    'titleHead', 'titleCore', 'titleSub', 'titleSubColor',
+    'titleHead', 'titleCore', 'titleSub', 'titleSubColor', 'bandOpacity',
     'postscript1', 'postscript2', 'postscript3', 'postscriptGap', 'postscriptOffsetX',
     'titleHeadSize', 'titleCoreSize', 'titleSubSize',
     'postscript1Size', 'postscript2Size', 'postscript3Size',
@@ -2406,7 +2450,8 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
 
   // 渲染端：三行 + 条带 + 附言 + 字体 + 读数深蓝。
   assert.ok(/resolveTitleLayout\(\{/.test(video));
-  assert.ok(/TITLE_COLORS\.band/.test(video), '成片要有 40% 白条带');
+  assert.ok(/background: titleLayout\.bandColor/.test(video),
+    '成片条带按规整后的 bandColor 画（透明度可调）');
   assert.ok(/titleLayout\.postscript\.map/.test(video), '成片要有附言三行');
   assert.ok(/import "\.\/fonts"/.test(video), '成片要加载 Kanit');
   assert.ok(/staticFile\(file\)/.test(fonts), '字体走 Remotion staticFile');
@@ -2466,6 +2511,29 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     '预览把平移加到右对齐锚点 psRight');
   assert.ok(placement.includes('export const normalizePostscriptOffsetX'),
     '共享模块提供平移规整');
+  // 「条带透明度」：网页输入框 → 两个请求 → 共享模块规整 → 预览 / 产物 /
+  // 成片全链路同源（0 = 全透明，1 = 全白实心，缺省 0.4 与旧版面等价）。
+  assert.ok(/id="bandOpacity"/.test(html), '网页有「条带透明度」输入框');
+  assert.ok(/bandOpacity: \$\("#bandOpacity"\)\.value/.test(html),
+    '预览与生成请求共用 titleState 带上透明度');
+  assert.ok((server.match(/bandOpacity: body\.bandOpacity/g) || []).length >= 2,
+    '预览与生成的 resolveTitleLayout 都消费透明度');
+  assert.ok(/band:\s*titleLayout\?\.bandColor/.test(server),
+    '预览下发规整后实际生效的 bandColor（不是写死常量）');
+  assert.ok((server.match(/bandOpacity: titleLayout\?\.bandOpacity/g) || []).length >= 2,
+    'timeline 与 renderProps 都写入规整后的透明度');
+  assert.ok(/titlePreview:[\s\S]{0,900}titleLayout\?\.bandOpacity/.test(server),
+    'titlePreview 也回显规整后的透明度');
+  assert.ok(/bandOpacity: project\.bandOpacity/.test(video),
+    '渲染端把项目参数交给 resolveTitleLayout');
+  assert.ok(/background: titleLayout\.bandColor/.test(video),
+    '成片条带读规整后的颜色');
+  assert.ok(html.includes('preview.band'), '预览按服务端下发的 band 画条带');
+  assert.ok(/export const normalizeBandOpacity/.test(placement) &&
+    /export const bandColorFor/.test(placement),
+    '共享模块提供透明度规整与 rgba 拼接');
+  assert.ok(/bandColorFor\(bandOpacity\)/.test(placement),
+    'resolveTitleLayout 输出同源的 bandColor');
   // 六行字体大小：网页输入框 → 两个请求 → 共享模块规整 → 产物 / 渲染端同源。
   assert.ok(/titleFontSizes: \{/.test(html) && /postscriptFontSizes: \[/.test(html),
     '预览与生成请求都带六行字号');

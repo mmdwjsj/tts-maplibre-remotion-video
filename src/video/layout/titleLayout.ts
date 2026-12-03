@@ -15,8 +15,10 @@
  *    没动过的行仍按 fitFontSize 自动缩小防超屏，默认观感不变。附言三行同理。
  *    见 resolveUserFontSize：显式大字号下超长文字由容器裁切兜底，预览与成片
  *    同源可见，用户可缩短文案或调小字号。
- *  - 白色条带：40% 不透明度，宽度 = 整个视频屏幕宽（1080），高度 = 三行
- *    实际内容高 + 上下内边距；它只是背景，不参与安全区元素审计。
+ *  - 白色条带：不透明度由网页「条带透明度」框控制（0~1，默认 0.4 = 40% 白，
+ *    2026-12-03 起可调），宽度 = 整个视频屏幕宽（1080），高度 = 三行实际内容
+ *    高 + 上下内边距；规整后的 bandColor 由预览 / 安全区审计 / 成片同读，
+ *    见 normalizeBandOpacity / bandColorFor。它只是背景，不参与安全区元素审计。
  *  - 附言：条带下方、右对齐、不在条带上；三行都可空可删，空行不占位。
  *    与标题的间距由网页「与标题间隔距离」框控制（默认 50px），预览 / 安全区
  *    审计 / 成片同读 resolveTitleLayout 规整后的 postscriptGap。
@@ -48,12 +50,29 @@ export const TITLE_COLORS = {
   core: '#123B67',
   /** 次级默认橙色；用户可用颜色框改，改后由 `titleSubColor` 覆盖。 */
   sub: '#F28C28',
-  /** 条带：约 40% 不透明度的白。 */
+  /** 条带：默认约 40% 不透明度的白；2026-12-03 起透明度可由网页调整，
+   *  这里只作为缺省 / 旧代码回落的常量，实际生效值见 TitleLayout.bandColor。 */
   band: 'rgba(255, 255, 255, 0.4)',
   /** 附言：深蓝 + 白色细描边，压在蓝海 / 白陆地上都可读。 */
   postscript: '#123B67',
   postscriptHalo: '#FFFFFF',
 } as const;
+
+/**
+ * 标题白色条带的**不透明度**（2026-12-03 用户要求可调）：0 = 全透明，
+ * 1 = 全白实心，默认 0.4（即历史写死的 40% 白）。网页「3 / 视频与 TTS
+ * 设置」的「条带透明度」数字框直送这里，经 normalizeBandOpacity 规整后由
+ * resolveTitleLayout 输出 bandOpacity / bandColor；预览、安全区审计、成片
+ * 都读那一份，不再各自引用 TITLE_COLORS.band。
+ */
+export const TITLE_BAND_OPACITY = 0.4;
+export const TITLE_BAND_OPACITY_MIN = 0;
+export const TITLE_BAND_OPACITY_MAX = 1;
+/** 条带底色固定为白，只调 alpha。 */
+const TITLE_BAND_RGB = '255, 255, 255';
+/** 按不透明度拼 rgba；0.4 时与 TITLE_COLORS.band 是同一个字符串，逐像素不变。 */
+export const bandColorFor = (opacity: number): string =>
+  `rgba(${TITLE_BAND_RGB}, ${opacity})`;
 
 /* -------------------------------------------------------------------------- *
  * 排版标尺（设计画布像素）
@@ -150,6 +169,10 @@ export type TitleLayout = {
   /** 条带宽度（= 屏幕宽）、高度（0 表示三行全空、不画条带）。 */
   bandWidth: number;
   bandHeight: number;
+  /** 实际生效的条带不透明度（0~1，默认 0.4）与拼好的 rgba 颜色。
+   *  网页预览、安全区审计、成片都读 bandColor，不再各自引用写死的常量。 */
+  bandOpacity: number;
+  bandColor: string;
   /** 只含有内容的附言行。 */
   postscript: ResolvedPostscriptLine[];
   postscriptHeight: number;
@@ -167,6 +190,9 @@ export type TitleLayoutInput = {
   titleLines?: unknown;
   /** 次级行颜色（网页颜色框）；非法 / 缺省回落 TITLE_COLORS.sub。 */
   titleSubColor?: unknown;
+  /** 标题白色条带的不透明度（0~1，网页「条带透明度」框）；缺省 / 非法回落
+   *  TITLE_BAND_OPACITY（0.4），经 normalizeBandOpacity 规整后生效。 */
+  bandOpacity?: unknown;
   /** 附言三行：数组或 {line1,line2,line3} 都接受。 */
   postscript?: unknown;
   /** 附言与标题条带的间距（px）；缺省 / 非法回落 POSTSCRIPT_GAP。 */
@@ -196,6 +222,23 @@ export const normalizeSubColor = (value: unknown): string => {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v)
     ? v
     : TITLE_COLORS.sub;
+};
+
+/**
+ * 「条带透明度」规整：接受 number 或数字字符串（网页 number input 的值是
+ * 字符串）。空白 / 非数字 / NaN / Infinity 回落默认 TITLE_BAND_OPACITY；有效
+ * 值夹到 [0, 1] 并保留两位小数（避免 0.30000000000000004 这种浮点噪声写进
+ * 产物或与预览不一致）。0 = 全透明、1 = 全白实心；渲染、预览、审计同读一份。
+ */
+export const normalizeBandOpacity = (raw: unknown): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return TITLE_BAND_OPACITY;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return TITLE_BAND_OPACITY;
+  const clamped = Math.min(
+    TITLE_BAND_OPACITY_MAX,
+    Math.max(TITLE_BAND_OPACITY_MIN, n),
+  );
+  return Math.round(clamped * 100) / 100;
 };
 
 /** 三个标题字段：非字符串 / 空白一律当作「这一行没填」。 */
@@ -387,6 +430,9 @@ const resolveUserFontSize = (
 export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout => {
   const rawLines = normalizeTitleLines(input.titleLines, input.title, input.subtitle);
   const subColor = normalizeSubColor(input.titleSubColor);
+  // 条带透明度：0.4 时 bandColor 与历史写死的 TITLE_COLORS.band 完全相同，
+  // 旧 props / 没带该字段的请求逐像素不变。
+  const bandOpacity = normalizeBandOpacity(input.bandOpacity);
   const colors: Record<TitleLineKey, string> = {
     head: TITLE_COLORS.head,
     core: TITLE_COLORS.core,
@@ -457,6 +503,8 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     lines,
     bandWidth: TITLE_CANVAS_WIDTH,
     bandHeight,
+    bandOpacity,
+    bandColor: bandColorFor(bandOpacity),
     postscript,
     postscriptHeight,
     postscriptGap,
