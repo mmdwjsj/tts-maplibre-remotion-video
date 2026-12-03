@@ -87,8 +87,8 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
   // 显示列只影响读数：给出真正要画的行、每行的基线/字号，以及随行数变高的
   // 文字块（交给 placeLabel 做边界与避让）。默认三列时与改动前完全一致。
   const labelLayout = useMemo(
-    () => resolveLabelLayout(project.displayColumns),
-    [project.displayColumns],
+    () => resolveLabelLayout(project.displayColumns, project.labelScale),
+    [project.displayColumns, project.labelScale],
   );
   const projection = useMemo(() => createProjection(framing), [framing]);
   const path = useMemo(() => geoPath(projection), [projection]);
@@ -178,8 +178,12 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
         // 对齐锚点 = 名字行（无名字则数值行）的视觉中心：显示列怎么勾，
         // 压在府中心的始终是目标行，而不是文字块的几何中心。默认三行与历史一致。
         anchorY: labelLayout.anchorY,
+        // 落位参考矩形固定 1×：字号倍率只放大文字，不参与边界收进 / 避让，
+        // 否则倍率一大读数会被推离府中心。避让占位也用同一份参考矩形。
+        hitBox: labelLayout.hitBox,
+        hitAnchorY: labelLayout.hitAnchorY,
       });
-      occupied.push(auto.panelRect);
+      occupied.push(auto.hitRect);
       const placement = applyLabelOffset(auto, manualOffsets[key]);
       result.set(key, placement);
     }

@@ -363,12 +363,20 @@ const resolveSafeAreaFor = (body, { silent = false } = {}) => {
  * 读数排版标尺（默认三行），与渲染端同源（`src/video/layout/labelPlacement.ts`）。
  * 预览页只拿这份数字，不自己写字号——网页与成片因此不会出现「字号/行距不一样」。
  */
-const labelStyle = () => {
+const labelStyle = (rawScale) => {
   const p = labelPlacementModule;
+  // 读数字号倍率：整套标尺等比放大后下发，预览回退路径（老接口没有 lines）
+  // 与动态行口径一致。默认 1 时逐值不变。
+  const m = p?.scaledLabelMetrics ? p.scaledLabelMetrics(rawScale) : null;
   return {
-    font: p ? {...p.LABEL_FONT_SIZE} : {rank: 18, name: 27, value: 20},
-    baseline: p ? {...p.LABEL_BASELINE} : {rank: 26, name: 57, value: 84},
-    box: p ? {...p.LABEL_BOX} : {width: 230, height: 92},
+    font: m ? m.font : {rank: 18, name: 27, value: 20},
+    baseline: m ? m.baseline : {rank: 26, name: 57, value: 84},
+    box: m ? m.box : {width: 230, height: 92},
+    // 4 分运镜全图预览的额外缩放走 scaledLabelStyle(style, factor) 的 scale，
+    // 这里恒为 1。倍率已经体现在 font / baseline / box 和每条 lines[].size 上，
+    // 绝不能塞进 scale，否则 labels 会被二次缩放。
+    scale: 1,
+    labelScale: m ? m.scale : 1,
     // 读数专用深蓝 #123B67（2026-12-01 起与标题同色系），不跟随 theme.text。
     ink: themeModule?.theme?.readoutInk ?? "#123B67",
     halo: p ? p.LABEL_HALO.color : "#FFFFFF",
@@ -408,11 +416,15 @@ const placeRankingLabels = (viewport, labelOffsets) => {
       // 缺省（三行）时两者回落共享常量，逐帧不变。
       box: viewport.labelBox ?? undefined,
       anchorY: viewport.labelAnchorY ?? undefined,
+      // 落位参考矩形固定 1×：字号倍率只放大文字，不参与边界收进 / 避让，
+      // 否则倍率一大读数会被推离府中心。占位也用同一份参考矩形。
+      hitBox: viewport.labelHitBox ?? undefined,
+      hitAnchorY: viewport.labelHitAnchorY ?? undefined,
     });
     // 避让只认**自动落位**的骨架：先把自动矩形放进 occupied，再叠手动位移。
     // 否则拖动一个读数会改变邻居的占位、把别人的位置一起带跑 —— 手动微调
     // 只该动被拖的那一个；拖出来的重叠由审计如实报出。
-    occupied.push(auto.panelRect);
+    occupied.push(auto.hitRect);
     const placement = labelPlacementModule.applyLabelOffset(auto, offsets[key]);
     return {diagnostic, placement, auto};
   });
@@ -425,7 +437,18 @@ const placeRankingLabels = (viewport, labelOffsets) => {
  * `rect` 是**自动落位**的矩形，`offset` 是叠加在上面的手动位移 —— 网页拖动时
  * 直接用 transform 平移，不再等一次服务端往返；重新打开页面时读同一个 offset。
  */
-const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets, columns) => {
+const rankingLabelsPayload = (
+  viewport,
+  rankings,
+  unit,
+  labelOffsets,
+  columns,
+  labelScale,
+  // 4 分运镜全图编辑视图会把前端文字行按 countryLabelScale 缩小，但落位矩形
+  // 是设计画布坐标。把矩形整体下移 (1 − drawScale) × anchorY，才能让缩小后的
+  // 目标行中心仍压在府中心（否则倍率越大、全图读数越往上飘）。主预览为 1。
+  drawScale = 1,
+) => {
   const byId = new Map(
     (Array.isArray(rankings) ? rankings : []).map((row) => [
       String(row?.provinceId ?? "").trim().toUpperCase(),
@@ -436,11 +459,18 @@ const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets, columns) =
   // 默认三列时这份 layout 与历史三行完全一致；勾了英文名则多一行、块也
   // 跟着变高，锚点始终指向名字（或数值）行中心，压在府中心。
   const layout = labelPlacementModule
-    ? labelPlacementModule.resolveLabelLayout(columns)
+    ? labelPlacementModule.resolveLabelLayout(columns, labelScale)
     : null;
   const layoutViewport = layout
-    ? {...viewport, labelBox: layout.box, labelAnchorY: layout.anchorY}
+    ? {
+        ...viewport,
+        labelBox: layout.box,
+        labelAnchorY: layout.anchorY,
+        labelHitBox: layout.hitBox,
+        labelHitAnchorY: layout.hitAnchorY,
+      }
     : viewport;
+  const drawShiftY = (1 - drawScale) * (layout?.anchorY ?? 0);
   return placeRankingLabels(layoutViewport, labelOffsets)
     .map(({diagnostic, placement, auto}) => {
       const row = byId.get(String(diagnostic.provinceId).trim().toUpperCase());
@@ -486,7 +516,13 @@ const rankingLabelsPayload = (viewport, rankings, unit, labelOffsets, columns) =
             }))
             .filter((line) => line.value),
         },
-        rect: auto.panelRect,
+        rect: drawShiftY
+          ? {
+              ...auto.panelRect,
+              y0: auto.panelRect.y0 + drawShiftY,
+              y1: auto.panelRect.y1 + drawShiftY,
+            }
+          : auto.panelRect,
         offset: placement.manualOffset ?? null,
         conflict: placement.conflict,
       };
@@ -520,7 +556,10 @@ const auditSafeArea = (
     elements.push({
       id: `label:${diagnostic.provinceId}`,
       component: "ThailandMap/placeLabel",
-      rect: placement.panelRect,
+      // 用与字号倍率无关的落位参考矩形：放大字号是用户主动选择的视觉外扩，
+      // 不该让安全区审计随之冒出越界告警。1× 时它与 panelRect 完全相同，
+      // 手动拖拽的偏移同样已叠上（applyLabelOffset 会一起平移 hitRect）。
+      rect: placement.hitRect,
       // `panel`, not `text`: every revealed province keeps its readout on screen
       // now, so two readouts really can collide in the render — the pairwise
       // overlap check must see them instead of skipping them.
@@ -1033,14 +1072,21 @@ const server = http.createServer(async (req, res) => {
       const displayColumns = labelPlacementModule
         ? labelPlacementModule.normalizeDisplayColumns(body.displayColumns)
         : null;
+      // 读数字号倍率：与网页工具条同源，整套标尺等比放大后同时交给落位、
+      // 安全区审计、预览读数与成片渲染，四者不会分叉。
+      const labelScale = labelPlacementModule
+        ? labelPlacementModule.normalizeLabelScale(body.labelScale)
+        : 1;
       const labelLayout = labelPlacementModule
-        ? labelPlacementModule.resolveLabelLayout(displayColumns)
+        ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
       const labelViewport = labelLayout
         ? {
             ...viewport,
             labelBox: labelLayout.box,
             labelAnchorY: labelLayout.anchorY,
+            labelHitBox: labelLayout.hitBox,
+            labelHitAnchorY: labelLayout.hitAnchorY,
           }
         : viewport;
       // 标题三行 + 附言三行：网页工具条直送，服务端用共享排版模块算出逐行
@@ -1115,6 +1161,7 @@ const server = http.createServer(async (req, res) => {
           body.unit,
           body.labelOffsets,
           displayColumns,
+          labelScale,
         ),
         // 4 分运镜的编辑视图画的是「整张全图」，上面的 `labels` 是按推近取景
         // 排的，直接画会跑到画面外。这里按开场全图投影重新落位一份，让四分区
@@ -1127,6 +1174,9 @@ const server = http.createServer(async (req, res) => {
                 body.unit,
                 body.labelOffsets,
                 displayColumns,
+                labelScale,
+                // 全图视图前端把文字行缩到 0.6，落位矩形同步按这个倍数修正。
+                0.6,
               )
             : undefined,
         // 全图下府很小，读数整体缩小这个倍数，避免十来个标签糊成一团。
@@ -1134,9 +1184,11 @@ const server = http.createServer(async (req, res) => {
         labelOffsets: labelPlacementModule
           ? labelPlacementModule.normalizeLabelOffsetMap(body.labelOffsets)
           : {},
-        labelStyle: labelStyle(),
+        labelStyle: labelStyle(labelScale),
         // 回显服务端实际生效的显示列，方便核对预览用的行序列。
         displayColumns: displayColumns ?? undefined,
+        // 回显实际生效的读数字号倍率（1 = 原始，2 = 放大一倍）。
+        labelScale,
         // 标题三行 + 40% 白条带 + 附言三行的完整版面：预览照这份画，
         // 与成片 / 安全区审计同一份数值（见 titleLayout.ts）。
         titleLayout,
@@ -1305,14 +1357,21 @@ const server = http.createServer(async (req, res) => {
       const displayColumns = labelPlacementModule
         ? labelPlacementModule.normalizeDisplayColumns(body.displayColumns)
         : null;
+      // 读数字号倍率：与网页工具条同源，整套标尺等比放大后同时交给落位、
+      // 安全区审计、预览读数与成片渲染，四者不会分叉。
+      const labelScale = labelPlacementModule
+        ? labelPlacementModule.normalizeLabelScale(body.labelScale)
+        : 1;
       const labelLayout = labelPlacementModule
-        ? labelPlacementModule.resolveLabelLayout(displayColumns)
+        ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
       const labelViewport = labelLayout
         ? {
             ...viewport,
             labelBox: labelLayout.box,
             labelAnchorY: labelLayout.anchorY,
+            labelHitBox: labelLayout.hitBox,
+            labelHitAnchorY: labelLayout.hitAnchorY,
           }
         : viewport;
       // 标题三行 + 附言三行：与预览同源，规整后写进 render props 与 timeline，
@@ -1599,6 +1658,8 @@ const server = http.createServer(async (req, res) => {
         scriptReordered: scriptOrder?.reordered === true,
         // 显示列：回查这次成片读数实际画了哪几行（默认 = 泰文名/数值/单位）。
         displayColumns: displayColumns ?? null,
+        // 读数字号倍率：回查这次成片实际用的放大倍数（1 = 原始大小）。
+        labelScale,
         // 语音时序来源：per-line = 每行音频真实时长（精确）；estimated = 整段
         // 合成后按字符比例切分（回退，可能逐行累积偏差）。回查「念的和亮的是否
         // 同序同时」时先看这里，再对照 segments 的 start / mapAnimationStart。
@@ -1748,6 +1809,8 @@ const server = http.createServer(async (req, res) => {
           postscriptFontSizes: titleLayoutModule
             ? titleLayoutModule.normalizePostscriptFontSizes(body.postscriptFontSizes)
             : undefined,
+          // 读数字号倍率：渲染端 resolveLabelLayout 按它把整套标尺等比放大。
+          labelScale,
           // 项目级单位只作兜底：网页表格里每行自定义的单位在 rankings 里，
           // 由 ThailandMap 优先取用。外部 API 只传顶层 unit 时仍然生效。
           unit: String(body.unit ?? ""),

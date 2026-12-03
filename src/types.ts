@@ -158,6 +158,12 @@ export type ProjectData = {
     unit?: boolean;
   };
   /**
+   * 读数字号倍率：网页「1 / 排名数据」工具条的数字框。1 = 原始大小（缺省，
+   * 逐帧不变），2 = 放大一倍。整套标尺（字号 / 基线 / 文字块 / 行距 / 锚点）
+   * 等比放大，预览、安全区审计与成片都读这一份（见 labelPlacement.ts）。
+   */
+  labelScale?: number | string;
+  /**
    * Development-only switch for the safe-area overlay. It is **never** written
    * into the production render props, so an exported MP4 can never contain the
    * debug mask, borders or coordinate labels.

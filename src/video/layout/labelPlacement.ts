@@ -94,8 +94,13 @@ export type LabelPlacement = {
   anchor: [number, number];
   /** 文字块左上角。 */
   panel: [number, number];
-  /** 文字块矩形，方便交给安全区审计。 */
+  /** 文字块矩形（可能按字号倍率放大），方便交给安全区审计。 */
   panelRect: LabelRect;
+  /**
+   * 落位参考矩形：与字号倍率无关，供调用方按名次顺序累积 `occupied`。
+   * 避让尺度不能跟着倍率放大，否则相邻读数会被越推越远。
+   */
+  hitRect: LabelRect;
   /** 为了让开右侧互动栏而左移的像素（0 表示严格中心对齐）。 */
   keepOutShiftPx: number;
   /** 手动微调叠加的位移（预览图拖拽后才有），供调试与审计识别。 */
@@ -118,6 +123,13 @@ export type PlaceLabelInput = {
    * 逐像素不变。
    */
   anchorY?: number;
+  /**
+   * 落位参考尺寸与锚点：边界收进 / 避让 / 禁入区判断都按它算，**不随字号
+   * 倍率放大**。由 `resolveLabelLayout` 按 1× 标尺 + 当前显示列给出；省略时
+   * 回落到 `box` / `anchorY`（默认倍率下两者相同，逐像素不变）。
+   */
+  hitBox?: {width: number; height: number};
+  hitAnchorY?: number;
   /** 右侧互动栏禁入区（已含额外间距）。null / 省略表示没有禁入区。 */
   keepOut?: LabelRect | null;
   /**
@@ -157,50 +169,56 @@ export const placeLabel = ({
   panelBounds,
   box = LABEL_BOX,
   anchorY = LABEL_NAME_CENTER_Y,
+  hitBox,
+  hitAnchorY,
   keepOut = null,
   occupied = [],
 }: PlaceLabelInput): LabelPlacement => {
   const width = box.width;
   const height = box.height;
+  // 落位决策一律用「与字号倍率无关」的参考矩形：倍率只让文字对称地变大，
+  // 不参与边界收进 / 禁入区避让 / 相邻避让。否则倍率一大，460×184 甚至
+  // 920×368 的块会把读数越推越远（用户反馈「倍率一改大，数据就偏离府」）。
+  // 默认倍率下 hit 与真实块完全相同，落位逐像素不变。
+  const hitW = hitBox?.width ?? width;
+  const hitH = hitBox?.height ?? height;
+  const hitA = hitAnchorY ?? anchorY;
 
   const cx = (bounds.x0 + bounds.x1) / 2;
   const cy = (bounds.y0 + bounds.y1) / 2;
 
   const minX = panelBounds.x0 + EDGE_MARGIN;
-  const maxX = Math.max(minX, panelBounds.x1 - width - EDGE_MARGIN);
-  const centredX = cx - width / 2;
-  let x0 = clamp(centredX, minX, maxX);
+  const maxX = Math.max(minX, panelBounds.x1 - hitW - EDGE_MARGIN);
+  const hitCentreX = cx - hitW / 2;
+  let hitX0 = clamp(hitCentreX, minX, maxX);
 
   // 纵向只有一条规则：目标行（名字，无名字则数值行）的视觉中心 = 府的中心。
   // anchorY 由 resolveLabelLayout 按当前显示列算出 = 目标行中心相对块顶的偏移，
   // 默认三行时恰好等于 LABEL_NAME_CENTER_Y，即历史「泰文府名中心 = 府中心」。
-  // 府再矮也不改基准（旧实现的「府太矮就贴府顶起排」会把 83×56px 的曼谷
-  // 整块推到府中心以下、溢出到海面），只在核心区边界上做 clamp。
+  // 府再矮也不改基准，只在核心区边界上做 clamp。
   const minY = panelBounds.y0;
-  const maxY = Math.max(minY, panelBounds.y1 - height);
-  const anchoredY = cy - anchorY;
-  const baseY = clamp(anchoredY, minY, maxY);
-  let y0 = baseY;
+  const maxY = Math.max(minY, panelBounds.y1 - hitH);
+  const hitCentreY = cy - hitA;
+  const baseHitY = clamp(hitCentreY, minY, maxY);
+  let hitY0 = baseHitY;
 
-  // 读数常驻后相邻小府会撞车：在**上下各一个文字块高度**内找完全错开的位置，
-  // 优先位移最小、其次重叠面积最小；让不开就保持严格对齐（对齐优先于避让），
-  // 残余重叠交给安全区审计如实报出。
+  // 读数常驻后相邻小府会撞车：在上下各一个参考块高度内找完全错开的位置，
+  // 优先位移最小、其次重叠面积最小。尺度用 hitH（不随倍率变），避让位移
+  // 因此不会随字号放大而膨胀；让不开就保持严格对齐，残余重叠交给审计。
   if (occupied.length > 0) {
-    const candidates = new Set<number>([baseY]);
+    const candidates = new Set<number>([baseHitY]);
     for (const rect of occupied) {
       // 只有横向会撞上的块才需要用纵向错位来让开。
-      if (rect.x1 <= x0 || rect.x0 >= x0 + width) continue;
-      candidates.add(clamp(rect.y0 - height, minY, maxY));
+      if (rect.x1 <= hitX0 || rect.x0 >= hitX0 + hitW) continue;
+      candidates.add(clamp(rect.y0 - hitH, minY, maxY));
       candidates.add(clamp(rect.y1, minY, maxY));
     }
     let best: {y: number; overlap: number; shift: number} | null = null;
-    // 四行版面的文字块更高，让位上限跟着块高走；三行时仍等于
-    // MAX_AVOID_SHIFT_PX（92），默认落位一格都不变。
-    const maxShift = Math.max(MAX_AVOID_SHIFT_PX, height);
+    const maxShift = Math.max(MAX_AVOID_SHIFT_PX, hitH);
     for (const candidateY of candidates) {
-      const shift = Math.abs(candidateY - baseY);
+      const shift = Math.abs(candidateY - baseHitY);
       if (shift > maxShift + 1e-9) continue;
-      const panel = rectOf(x0, candidateY, width, height);
+      const panel = rectOf(hitX0, candidateY, hitW, hitH);
       const overlap = occupied.reduce((sum, rect) => sum + overlapArea(panel, rect), 0);
       if (
         !best ||
@@ -210,44 +228,54 @@ export const placeLabel = ({
         best = {y: candidateY, overlap, shift};
       }
     }
-    if (best) y0 = best.y;
+    if (best) hitY0 = best.y;
   }
 
-  // 右侧互动栏：保留「压在府上」这条规则，只把文字块水平挪开最小的距离。
+  // 右侧互动栏：按参考矩形判断，只把文字块水平挪开最小的距离。
   let keepOutShiftPx = 0;
   if (keepOut) {
-    const panel = rectOf(x0, y0, width, height);
-    if (overlapArea(panel, keepOut) > 0) {
-      const shifted = keepOut.x0 - width - EDGE_MARGIN;
+    const hitPanel = rectOf(hitX0, hitY0, hitW, hitH);
+    if (overlapArea(hitPanel, keepOut) > 0) {
+      const shifted = keepOut.x0 - hitW - EDGE_MARGIN;
       if (shifted >= minX) {
-        keepOutShiftPx = Math.round(x0 - shifted);
-        x0 = shifted;
-      } else if (keepOut.x1 + EDGE_MARGIN + width <= panelBounds.x1) {
-        keepOutShiftPx = Math.round(x0 - (keepOut.x1 + EDGE_MARGIN));
-        x0 = keepOut.x1 + EDGE_MARGIN;
+        keepOutShiftPx = Math.round(hitX0 - shifted);
+        hitX0 = shifted;
+      } else if (keepOut.x1 + EDGE_MARGIN + hitW <= panelBounds.x1) {
+        keepOutShiftPx = Math.round(hitX0 - (keepOut.x1 + EDGE_MARGIN));
+        hitX0 = keepOut.x1 + EDGE_MARGIN;
       }
       // 左右都让不开时保持中心对齐，交给下面的 conflict 如实报告。
     }
   }
 
+  const hitRect = rectOf(hitX0, hitY0, hitW, hitH);
+  // 把参考矩形上的位移搬回真实文字块：以「府中心 + 位移」为不动点，按真实
+  // 块宽 / 真实锚点反推左上角。目标行中心 = 府中心 + 位移，而位移与倍率
+  // 无关 —— 倍率再大，读数仍压在府上，只是字对称地变大。
+  const dx = hitX0 - hitCentreX;
+  const dy = hitY0 - hitCentreY;
+  const x0 = cx + dx - width / 2;
+  const y0 = cy + dy - anchorY;
   const panelRect = rectOf(x0, y0, width, height);
 
+  // 冲突审计同样按参考矩形：放大字号是用户主动选择的视觉外扩，不该因此
+  // 冒出一堆新的「越界」告警；1× 时 hitRect === panelRect，结论完全一致。
   const overflowPx = Math.max(
-    panelBounds.x0 - panelRect.x0,
-    panelRect.x1 - panelBounds.x1,
-    panelBounds.y0 - panelRect.y0,
-    panelRect.y1 - panelBounds.y1,
+    panelBounds.x0 - hitRect.x0,
+    hitRect.x1 - panelBounds.x1,
+    panelBounds.y0 - hitRect.y0,
+    hitRect.y1 - panelBounds.y1,
     0,
   );
-  const keepOutArea = keepOut ? overlapArea(panelRect, keepOut) : 0;
+  const keepOutArea = keepOut ? overlapArea(hitRect, keepOut) : 0;
 
   let conflict: LabelConflict | null = null;
   if (keepOutArea > 0 && keepOut) {
     const overlapWidth = Math.round(
-      Math.min(panelRect.x1, keepOut.x1) - Math.max(panelRect.x0, keepOut.x0),
+      Math.min(hitRect.x1, keepOut.x1) - Math.max(hitRect.x0, keepOut.x0),
     );
     const overlapHeight = Math.round(
-      Math.min(panelRect.y1, keepOut.y1) - Math.max(panelRect.y0, keepOut.y0),
+      Math.min(hitRect.y1, keepOut.y1) - Math.max(hitRect.y0, keepOut.y0),
     );
     conflict = {
       code: "KEEP_OUT_OVERLAP",
@@ -256,20 +284,20 @@ export const placeLabel = ({
         `排名文字仍与右侧互动栏禁入区重叠 ${Math.max(0, overlapWidth)}x${Math.max(
           0,
           overlapHeight,
-        )}px（文字 x ${Math.round(panelRect.x0)}~${Math.round(panelRect.x1)}, ` +
-        `y ${Math.round(panelRect.y0)}~${Math.round(panelRect.y1)}；` +
+        )}px（文字 x ${Math.round(hitRect.x0)}~${Math.round(hitRect.x1)}, ` +
+        `y ${Math.round(hitRect.y0)}~${Math.round(hitRect.y1)}；` +
         `禁入区 x ${Math.round(keepOut.x0)}~${Math.round(keepOut.x1)}, ` +
         `y ${Math.round(keepOut.y0)}~${Math.round(keepOut.y1)}），` +
-        `核心区宽 ${Math.round(panelBounds.x1 - panelBounds.x0)}px、文字宽 ${width}px，左右都已让不开`,
+        `核心区宽 ${Math.round(panelBounds.x1 - panelBounds.x0)}px、文字宽 ${hitW}px，左右都已让不开`,
     };
   } else if (overflowPx > 0) {
     conflict = {
       code: "BOUNDS_OVERFLOW",
       penaltyPx: Math.round(overflowPx),
       detail:
-        `排名文字越出中间核心内容区（文字 x ${Math.round(panelRect.x0)}~${Math.round(
-          panelRect.x1,
-        )}, y ${Math.round(panelRect.y0)}~${Math.round(panelRect.y1)}；` +
+        `排名文字越出中间核心内容区（文字 x ${Math.round(hitRect.x0)}~${Math.round(
+          hitRect.x1,
+        )}, y ${Math.round(hitRect.y0)}~${Math.round(hitRect.y1)}；` +
         `核心区 x ${Math.round(panelBounds.x0)}~${Math.round(panelBounds.x1)}, ` +
         `y ${Math.round(panelBounds.y0)}~${Math.round(panelBounds.y1)}）`,
     };
@@ -279,6 +307,7 @@ export const placeLabel = ({
     anchor: [cx, cy],
     panel: [x0, y0],
     panelRect,
+    hitRect,
     keepOutShiftPx,
     conflict,
   };
@@ -359,6 +388,7 @@ export const applyLabelOffset = (
   const delta = normalizeLabelOffset(offset);
   if (!delta || (delta.dx === 0 && delta.dy === 0)) return placement;
   const rect = placement.panelRect;
+  const hit = placement.hitRect;
   return {
     ...placement,
     panel: [placement.panel[0] + delta.dx, placement.panel[1] + delta.dy],
@@ -367,6 +397,13 @@ export const applyLabelOffset = (
       y0: rect.y0 + delta.dy,
       x1: rect.x1 + delta.dx,
       y1: rect.y1 + delta.dy,
+    },
+    // 参考矩形也要跟着手动位移平移：审计用的是它，拖拽后的越界必须如实报出。
+    hitRect: {
+      x0: hit.x0 + delta.dx,
+      y0: hit.y0 + delta.dy,
+      x1: hit.x1 + delta.dx,
+      y1: hit.y1 + delta.dy,
     },
     manualOffset: delta,
   };
@@ -391,6 +428,65 @@ export const applyLabelOffset = (
  * 上移后块中心落在行间空白，只勾「数值」(2 行/65px) 时数值行会偏下约 16px
  * —— 正是「数据不在排名府中间」的原因。
  * -------------------------------------------------------------------------- */
+
+/* -------------------------------------------------------------------------- *
+ * 读数字号倍率（网页「1 / 排名数据」工具条）
+ *
+ * 放大读数时只把 `LABEL_FONT_SIZE` 翻倍会和版面脱节：行距仍是 27px 而字号变成
+ * 54px，行会叠在一起，230×92 的文字块也装不下，名字中心锚点同样会对不上。
+ * 所以倍率统一作用在**整套标尺**上 —— 字号 / 基线 / 文字块 / 行距 / 名字中心 /
+ * 避让上限等比放大，版式不变，`块顶 = 府中心 − anchorY` 依旧成立。
+ *
+ * 内部默认 1：既有成片逐像素不变、全部既有断言不变。网页默认填 2 即放大一倍，
+ * 需要调回原始大小把它改成 1 即可。
+ * -------------------------------------------------------------------------- */
+export const DEFAULT_LABEL_SCALE = 1;
+export const LABEL_SCALE_MIN = 0.5;
+export const LABEL_SCALE_MAX = 4;
+
+/** 倍率规整：非法 / 非正值回落 1，夹到 [0.5, 4]，最多两位小数。 */
+export const normalizeLabelScale = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_LABEL_SCALE;
+  const clamped = Math.min(LABEL_SCALE_MAX, Math.max(LABEL_SCALE_MIN, n));
+  return Math.round(clamped * 100) / 100;
+};
+
+export type ScaledLabelMetrics = {
+  scale: number;
+  font: {rank: number; name: number; english: number; value: number};
+  baseline: {rank: number; name: number; value: number};
+  box: {width: number; height: number};
+  minBoxHeight: number;
+  lineStep: number;
+  nameCenterY: number;
+  maxAvoidShift: number;
+};
+
+/** 按倍率等比放大整套标尺；默认 1 时与原常量逐值一致。 */
+export const scaledLabelMetrics = (rawScale?: unknown): ScaledLabelMetrics => {
+  const scale = normalizeLabelScale(rawScale);
+  const k = (n: number): number => Math.round(n * scale * 100) / 100;
+  return {
+    scale,
+    font: {
+      rank: k(LABEL_FONT_SIZE.rank),
+      name: k(LABEL_FONT_SIZE.name),
+      english: k(LABEL_FONT_SIZE.english),
+      value: k(LABEL_FONT_SIZE.value),
+    },
+    baseline: {
+      rank: k(LABEL_BASELINE.rank),
+      name: k(LABEL_BASELINE.name),
+      value: k(LABEL_BASELINE.value),
+    },
+    box: {width: k(LABEL_BOX.width), height: k(LABEL_BOX.height)},
+    minBoxHeight: k(38),
+    lineStep: k(LINE_STEP),
+    nameCenterY: k(LABEL_NAME_CENTER_Y),
+    maxAvoidShift: k(MAX_AVOID_SHIFT_PX),
+  };
+};
 
 export type DisplayColumnKey = "provinceTh" | "provinceEn" | "value" | "unit";
 export type DisplayColumns = Record<DisplayColumnKey, boolean>;
@@ -432,25 +528,26 @@ export type LabelLine = {
 };
 export type LabelLayout = {
   lines: LabelLine[];
-  /** 文字块包围尺寸：行数越多越高，交给 `placeLabel` 做边界与避让。 */
+  /** 文字块包围尺寸（按倍率放大）：行数越多越高，交给渲染端画文字。 */
   box: {width: number; height: number};
-  /** 对齐锚点：目标行（名字/数值）视觉中心到块顶的距离，保证该行压在府中心。 */
+  /** 对齐锚点（按倍率放大）：目标行视觉中心到块顶的距离，保证该行压在府中心。 */
   anchorY: number;
+  /**
+   * 落位参考尺寸 / 锚点：恒按 1× 标尺 + 当前显示列算出，**与字号倍率无关**。
+   * `placeLabel` 的所有边界收进 / 避让 / 禁入区判断都用它，于是放大字号只让
+   * 文字对称变大，不会把读数推离府中心。倍率 1 时与 box / anchorY 完全相同。
+   */
+  hitBox: {width: number; height: number};
+  hitAnchorY: number;
 };
 
 const LINE_STEP = LABEL_BASELINE.value - LABEL_BASELINE.name; // 27
-const LINE_BASELINES = [
-  LABEL_BASELINE.rank,
-  LABEL_BASELINE.name,
-  LABEL_BASELINE.value,
-  LABEL_BASELINE.value + LINE_STEP,
-];
 
-const fontSizeFor = (key: LabelLineKey): number => {
-  if (key === "rank") return LABEL_FONT_SIZE.rank;
-  if (key === "provinceTh") return LABEL_FONT_SIZE.name;
-  if (key === "provinceEn") return LABEL_FONT_SIZE.english;
-  return LABEL_FONT_SIZE.value;
+const fontSizeFor = (key: LabelLineKey, m: ScaledLabelMetrics): number => {
+  if (key === "rank") return m.font.rank;
+  if (key === "provinceTh") return m.font.name;
+  if (key === "provinceEn") return m.font.english;
+  return m.font.value;
 };
 
 /** 一行文字的视觉中心（相对块顶）：基线 − 字号 × 0.35，与 LABEL_NAME_CENTER_Y 同口径。 */
@@ -475,27 +572,50 @@ const resolveAnchorY = (lines: LabelLine[]): number => {
   return (Math.min(...centres) + Math.max(...centres)) / 2;
 };
 
-export const resolveLabelLayout = (
-  columns?: unknown,
-): LabelLayout => {
-  const c = normalizeDisplayColumns(columns);
+/** 按给定标尺 + 显示列算出一组行 / 块 / 锚点（供放大版与 1× 参考版复用）。 */
+const buildLayout = (
+  c: DisplayColumns,
+  m: ScaledLabelMetrics,
+): Pick<LabelLayout, "lines" | "box" | "anchorY"> => {
   const keys: LabelLineKey[] = ["rank"];
   if (c.provinceEn) keys.push("provinceEn");
   if (c.provinceTh) keys.push("provinceTh");
   // 「数值」和「单位」共用第四行：任一勾选就画，都不勾则整行消失。
   if (c.value || c.unit) keys.push("value");
+  const baselines = [
+    m.baseline.rank,
+    m.baseline.name,
+    m.baseline.value,
+    m.baseline.value + m.lineStep,
+  ];
   const lines: LabelLine[] = keys.map((key, index) => ({
     key,
-    baseline: LINE_BASELINES[index],
-    fontSize: fontSizeFor(key),
+    baseline: baselines[index],
+    fontSize: fontSizeFor(key, m),
   }));
   const box = {
-    width: LABEL_BOX.width,
-    height: Math.max(38, LABEL_BOX.height + (lines.length - 3) * LINE_STEP),
+    width: m.box.width,
+    height: Math.max(
+      m.minBoxHeight,
+      m.box.height + (lines.length - 3) * m.lineStep,
+    ),
   };
-  // 默认三行时目标行恰是泰文名（基线 57 / 字号 27），中心 = 47.55 =
-  // LABEL_NAME_CENTER_Y，历史版面一格不动。
   return {lines, box, anchorY: resolveAnchorY(lines)};
+};
+
+export const resolveLabelLayout = (
+  columns?: unknown,
+  rawScale?: unknown,
+): LabelLayout => {
+  const c = normalizeDisplayColumns(columns);
+  // 放大版：字号 / 基线 / 块 / 锚点等比放大，只负责「画多大」。
+  const scaled = buildLayout(c, scaledLabelMetrics(rawScale));
+  // 参考版：固定 1× 标尺，负责「落在哪」。显示列变化仍会改变参考块高，
+  // 但字号倍率变化不再改变任何落位决策 —— 读数始终压在府中心。
+  const hit = buildLayout(c, scaledLabelMetrics(DEFAULT_LABEL_SCALE));
+  // 默认（倍率 1、三行）时锚点恰是 47.55 = LABEL_NAME_CENTER_Y，历史版面
+  // 一格不动；倍率 ≠1 时放大版锚点仍由实际行的视觉中心反推。
+  return {...scaled, hitBox: hit.box, hitAnchorY: hit.anchorY};
 };
 
 export type LabelTextRow = {

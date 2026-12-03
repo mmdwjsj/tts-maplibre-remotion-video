@@ -253,6 +253,21 @@
       background: #14333b;
     }
 
+    /* 「读数字号倍率」输入框：与「显示列」并排，覆盖全局 input{width:100%}。 */
+    .label-scale-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .label-scale-field input[type="number"] {
+      width: 66px;
+      min-width: 0;
+      margin: 0;
+      text-align: center;
+    }
+
     /* 覆盖全局 input { width: 100% }，复选框只占自身尺寸。 */
     .picker-panel input[type="checkbox"] {
       width: auto;
@@ -1339,6 +1354,19 @@
             <label><input type="checkbox" data-display-column="unit" checked /> 单位</label>
           </div>
         </div>
+
+        <!-- 导出 JSON：把当前表格的排名数据存成纯数组 JSON 文件。「导入 JSON」
+             选中这个文件即可原样还原每一行每一列 —— 导出与导入共用同一份
+             `data` 结构（导入端是 `data = parsed; render()`），方便反复测试。 -->
+        <button id="exportJson" type="button">导出 JSON</button>
+
+        <!-- 读数字号倍率：整套标尺（字号 / 基线 / 文字块 / 行距 / 锚点）等比放大，
+             2 = 放大一倍、1 = 原始大小，可实时预览。复用 data-title-input 的
+             持久化与自动重拉预览通道；预览与生成请求都带这个值。 -->
+        <label class="label-scale-field" for="labelScale">
+          读数字号倍率
+          <input id="labelScale" data-title-input type="number" min="0.5" max="4" step="0.1" value="2" title="1 = 原始大小，2 = 放大一倍；整套标尺等比放大" aria-label="读数字号倍率" />
+        </label>
       </div>
 
       <datalist id="provinceEnOptions"></datalist>
@@ -1410,10 +1438,10 @@
               四分区边界 = 橙红框四边；数值变大向内收。预览与成片同源。
             </p>
             <div class="core-margins-grid">
-              <label>上边 <input id="coreTop" type="number" min="0" max="864" step="1" value="100" /></label>
-              <label>下边 <input id="coreBottom" type="number" min="0" max="864" step="1" value="150" /></label>
-              <label>左边 <input id="coreLeft" type="number" min="0" max="486" step="1" value="10" /></label>
-              <label>右边 <input id="coreRight" type="number" min="0" max="486" step="1" value="10" /></label>
+              <label>上边 <input id="coreTop" type="number" min="0" max="864" step="1" value="10" /></label>
+              <label>下边 <input id="coreBottom" type="number" min="0" max="864" step="1" value="20" /></label>
+              <label>左边 <input id="coreLeft" type="number" min="0" max="486" step="1" value="0" /></label>
+              <label>右边 <input id="coreRight" type="number" min="0" max="486" step="1" value="0" /></label>
             </div>
             <div class="core-margins-actions">
               <span id="coreMarginsState" class="core-margins-state">跟随平台默认</span>
@@ -1503,8 +1531,8 @@
             </div>
             <div class="postscript-offset-field">
               <label for="postscriptOffsetX">附言整体平移（px）</label>
-              <input id="postscriptOffsetX" data-title-input type="number" min="-600" max="600" step="1" value="5" />
-              <div class="hint">正数右移 / 负数左移，默认 5px</div>
+              <input id="postscriptOffsetX" data-title-input type="number" min="-600" max="600" step="1" value="-5" />
+              <div class="hint">正数右移 / 负数左移，默认 -5px</div>
             </div>
           </div>
         </div>
@@ -2003,7 +2031,7 @@
      * - 「重置为平台默认」清除接管，回到自动派生。
      */
     const CORE_MARGIN_DEFAULTS = {
-      tiktok: {top: 100, bottom: 150, left: 10, right: 10},
+      tiktok: {top: 10, bottom: 20, left: 0, right: 0},
       douyin: {top: 240, bottom: 480, left: 72, right: 180},
     };
     const CORE_MARGIN_INPUTS = {
@@ -2583,7 +2611,9 @@
      * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 附言三行 + 与标题间隔距离 +
      * 附言整体平移 + 六行各自的字体大小。三行都可空，空行不占位；附言默认
      * 首行「数据来源」；字号默认标题 68 / 附言 22，间距 180px，平移 5px。
-     * 预览与生成请求共用 titleState()，服务端按共享 titleLayout.ts 算版面。
+     * 另外复用同一条持久化 / 自动重拉预览通道带上「读数字号倍率」（默认 2），
+     * 它在 UI 上位于「1 / 排名数据」工具条、语义属于读数而非标题。
+     * 预览与生成请求共用 titleState()，服务端按共享模块算版面。
      * ------------------------------------------------------------------ */
     const TITLE_SETTINGS_KEY = "thailand-ranking.title.v1";
     const TITLE_SETTINGS_DEFAULTS = {
@@ -2602,6 +2632,8 @@
       ps1Size: "22",
       ps2Size: "22",
       ps3Size: "22",
+      // 读数字号倍率：2 = 放大一倍（整套标尺等比放大），1 = 原始大小。
+      labelScale: "2",
     };
     const TITLE_INPUT_IDS = {
       head: "#titleHead",
@@ -2619,6 +2651,7 @@
       ps1Size: "#postscript1Size",
       ps2Size: "#postscript2Size",
       ps3Size: "#postscript3Size",
+      labelScale: "#labelScale",
     };
     let titleSettings = (() => {
       const out = { ...TITLE_SETTINGS_DEFAULTS };
@@ -2672,6 +2705,9 @@
       postscriptGap: $("#postscriptGap").value,
       // 附言三行整体水平平移（px）：正数右移 / 负数左移，规整后生效。
       postscriptOffsetX: $("#postscriptOffsetX").value,
+      // 读数字号倍率：整套标尺等比放大，默认 2 = 放大一倍；服务端规整后
+      // 同时作用于预览读数、安全区审计与成片渲染。
+      labelScale: $("#labelScale").value,
       // 兼容：timeline.title / 旧 props 的单标题回退用核心行。
       title: $("#titleCore").value.trim(),
     });
@@ -4059,6 +4095,50 @@
       render();
       refreshScript();
       setStatus("已加载示例数据", 0);
+    });
+
+    /**
+     * 「导出 JSON」：文件内容就是「导入 JSON」读取的格式 —— 顶层为数组的
+     * `data` 快照。导入端是 `data = parsed; render()`，所以逐行逐列、字段名、
+     * 值类型都原样还原，不会因为导出丢列或改写任何一格。
+     * undefined / NaN / Infinity 不是合法 JSON 值（会静默丢键或变 null），这里
+     * 统一转成 null：表格用 `?? ""` 取值，显示仍与原来一样是空。
+     */
+    const jsonSafe = (value) => {
+      if (
+        value === undefined ||
+        (typeof value === "number" && !Number.isFinite(value))
+      ) {
+        return null;
+      }
+      if (Array.isArray(value)) return value.map(jsonSafe);
+      if (value && typeof value === "object") {
+        return Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [key, jsonSafe(item)]),
+        );
+      }
+      return value;
+    };
+
+    $("#exportJson").addEventListener("click", () => {
+      const payload = JSON.stringify(
+        data.map((row) => jsonSafe(row)),
+        null,
+        2,
+      );
+      const blob = new Blob([payload], {
+        type: "application/json;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `thailand-ranking-${data.length}rows.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      // 等浏览器取到 blob 再释放，避免个别浏览器把下载中断。
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`已导出 ${data.length} 条排名数据（JSON）`, 0);
     });
 
     $("#jsonFile").addEventListener("change", async (event) => {

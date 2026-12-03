@@ -27,6 +27,8 @@ Windows PowerShell 若禁用了 `npm.ps1`，使用 `npm.cmd run dev`。
 
 JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可通过 `parseExcelRankings()` 转成统一模型。
 
+**导出 / 导入 JSON（反复测试用）**：「1 / 排名数据」工具条「显示列」右侧的 `导出 JSON` 会把当前表格按行顺序写成一个**顶层为数组**的 `.json` 文件（`rank / provinceId / provinceEn / provinceTh / value / unit` 六列，行上其它字段也一并保留）。用左侧 `导入 JSON` 选中这个文件即可原样还原：导入端就是 `data = JSON.parse(...)` 后直接 `render()`，所以行数、顺序、每一格的值与类型都一一对应，不改名、不擅自增删列、不重排。`undefined` / `NaN` / `Infinity` 这类非法 JSON 值会先转成 `null`，表格按 `?? ""` 取值仍显示为空。
+
 **Web 界面版面**（一屏铺满，页面本身不滚动）：第一排是「排名数据 / 地图取景预览 / 视频与 TTS 设置」三列，预览列最宽、设置列最窄；第二排是「地图取景控件 + 生成音频与视频」，生成按钮靠右；第三排是「将要生成的完整音频文案」。排名数据表超出可视区域时横向、纵向都自己出滚动条，设置项与文案同理；窗口窄于 1180px 时才退回单列并允许整页滚动。
 
 ## 分层
@@ -122,7 +124,7 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 - 内容过长时**三行整组一起自动缩小**：`resolveTitleLayout` 让每行按统一基础字号各算一次 `fitFontSize`，取**最小值**作为三行唯一的 `fontSize`（由最长行决定），所以三行始终等大、一起缩、都不超屏。字宽用 `estimateTextEm` 按字符类别取偏保守上限（拉丁 0.68em / 空格 0.32em / 泰文·CJK 1.05em），缩后一定装得下、不会被 `overflow: hidden` 裁字；下限 16px，再长靠 overflow 兜底，**绝不超出屏幕**。旧的「visualLength×0.6」双重折扣只有真实字宽一半、长标题反而不缩被裁，已移除。
 - 白色条带：约 40% 不透明度、宽 = 整个视频屏幕宽（1080）、高 = 三行实际内容高 + 上下内边距；位置沿用旧标题「核心框上 1/3」的高度，中心对齐该点。
 - 附言：条带**下方**、右对齐、**不在条带上**，深蓝 `#123B67` 配白色细描边；三行都可空，空行不占位。默认首行「数据来源」，后两行留空由用户填写（如时间）。
-- 标题 / 条带 / 附言整体沿用旧逻辑，随开场白一起淡出；三者全空时整组不渲染。
+- 标题 / 条带 / 附言是**片头卡**：随开场白一起淡出，片尾回到全图时不再出现；三者全空时整组不渲染。
 - 字体：Kanit Bold / ExtraBold 两个 TTF 放在 `public/fonts/`，渲染端用 `staticFile + delayRender + FontFace` 加载（`src/video/fonts.ts`），预览页用 CSS `@font-face` 引同一份文件，网页与 MP4 字体一致。
 - 排版数值只定义在 `src/video/layout/titleLayout.ts`（`resolveTitleLayout` / `fitFontSize` / `normalizeTitleLines` / `normalizePostscript` / `normalizeSubColor`）。`/api/framing/preview` 下发同一份 `titleLayout` 与条带配色常量，网页预览按它画三行 / 条带 / 附言；`/api/generate` 把 `titleLines` / `titleSubColor` / `postscript` 写进 `renderProps.project` 与 `timeline.json`；安全区审计的 `header:title` 矩形也按真实条带 + 附言高度计算 —— 四处同源。
 - 兼容：旧 props / 外部 API 没给 `titleLines` 时，旧 `title` 落到「核心」行、`subtitle` 落到「次级」行，不白屏。
@@ -154,7 +156,7 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 节奏规则（两条来源一致）：
 
 - **府名一开口就点亮**：府在它的**名字开始被念**的那一刻点亮（`segment.revealAt` = 府名段起始帧），也就是名次刚播完、声音转到府名上的瞬间；名次播报期间画面保持上一个已揭晓的府。
-- **标题是片头卡**：开场白一说完，标题就淡出消失；它直接覆盖在取景框上、文字中心在取景框顶部往下 1/3 处，不占独立分区、没有遮罩，所以消失前后地图构图完全不变。没有开场白时标题保持不变。
+- **标题是片头卡**：开场白一说完，标题就淡出消失；它直接覆盖在取景框上、文字中心在取景框顶部往下 1/3 处，不占独立分区、没有遮罩，所以消失前后地图构图完全不变。片尾拉回全图时标题与附言**不再重新出现**；没有开场白时标题持续显示到片尾，片尾开始后仍会隐藏。
 - **片尾停留**：最后一名解说完后视频先空 0.6s（`FINALE_PAUSE_SECONDS`，读数已全部淡出的静默间隔），再展示 `max(各排名解说间隔, finaleHoldSeconds(府数))` 秒的完整榜单（`finalHoldSeconds`），混流时音频用 `apad=whole_dur` 补静音，保证 #1 的高亮和标签真的看得见。
 - **结束语（可选）**：网页「3 / 视频与 TTS 设置」里的「结束语」留空时，整条链路（文案、静音、`audioSegments`、总时长）与没有这个功能之前逐帧一致。填写后它成为时间轴最后一段（`part: "closing"`，没有可点亮的府）：最后一句排名念完 → 空一拍 → 完整榜单一起回来 → 停留 `finalHoldSeconds` → **才念结束语**，念完再留 `CLOSING_HOLD_SECONDS`（1.5s）收尾。也就是说，这段静音是「空一拍 + 片尾全部展示」的合体，由服务端写进最后一段排名后的 `gapAfter`，所以音频、时间轴、画面三处永远对齐。结束语只配音、不上屏，画面在它念完后仍保持完整榜单。
 

@@ -56,10 +56,11 @@ const DESIGN_HEIGHT = 1920;
 // 2026-12-01：标题从单行 `<h1>` 改为「头 / 核心 / 次级」三行，压在一条 40%
 // 白色条带上（条带宽 = 整个屏幕宽、高 = 三行实际内容高），条带下方另有三行
 // 右对齐附言（不在条带上）。三行与附言都可空、空行不占位；每行右侧各有字号
-// 框，可单独调字号（默认标题 68 / 附言 22，不调时三行仍等大），内容过长时
-// 该行单独自动缩小以保证不超屏（见 titleLayout.ts）。
-// 2026-12-02：片尾回到全图、全部读数一起回来（finaleAt）时，标题与附言重新
-// 淡入并保持到结束 —— 首尾全图都带标题，中间逐府解说段保持隐藏。
+// 框，可单独调字号（默认标题 68 / 附言 22，不调时三行仍等大）。显式改过字号
+// 就以填的值为准、不再被自动缩字压回；没动过的行内容过长才自动缩小防超屏
+// （见 titleLayout.ts 的 resolveUserFontSize）。
+// 2026-12-03：标题与附言只是「片头卡」，只在开场出现。片尾回到全图、全部
+// 读数一起回来（finaleAt）时不再重新淡入，中间逐府解说段也保持隐藏。
 // 排版数值全部来自 `titleLayout.ts`，预览与安全区审计同源。
 
 /** Frames the title takes to fade away once the opening line has been spoken. */
@@ -306,19 +307,11 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
           { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
         )
       : 1;
-  // 片尾：镜头拉回泰国全图、全部排名读数一起回来（finaleAt）时，标题与附言
-  // 用同一组版面重新淡入并保持到结束。首尾全图都带标题，中间仍隐藏。
-  // 两条曲线取 max：开场 1→0、片尾 0→1，互不干扰，任何时刻只有一段生效。
-  const finaleTitleOpacity =
-    timeline.finaleAt > 0
-      ? interpolate(
-          frame,
-          [timeline.finaleAt, timeline.finaleAt + TITLE_FADE_FRAMES],
-          [0, 1],
-          { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-        )
-      : 0;
-  const titleOpacity = Math.max(introTitleOpacity, finaleTitleOpacity);
+  // 标题只作片头卡：开场淡出后一直隐藏，片尾回到全图（finaleAt）也不再
+  // 重新淡入。这里显式在 finaleAt 之后归零，覆盖「没有开场白时开场曲线恒为
+  // 1、标题会全程常驻」的边缘情况，保证片尾画面一定没有标题与附言。
+  const titleOpacity =
+    timeline.finaleAt > 0 && frame >= timeline.finaleAt ? 0 : introTitleOpacity;
   const scale = Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT);
 
   // 标题三行 + 附言三行的完整版面：行序列、整组统一自适应字号（三行等大）/
@@ -405,8 +398,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
           />
         </div>
         {/* 标题三行 + 40% 白条带 + 条带下方的附言三行。
-            整组中心沿用旧标题的「核心框上 1/3」位置；开场随开场白淡出，片尾
-            全图时重新淡入（titleOpacity = max(开场曲线, 片尾曲线)）。
+            整组中心沿用旧标题的「核心框上 1/3」位置；只在开场显示，随开场白
+            淡出，片尾回到全图时不重新出现（titleOpacity 在 finaleAt 后归零）。
             行序列 / 逐行可配置字号 / 颜色 / 条带高度全部来自 `titleLayout`，
             所以网页预览、安全区审计与 MP4 看到的是同一份版面。 */}
         {titleLayout.totalHeight > 0 ? (

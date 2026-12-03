@@ -41,14 +41,19 @@ import {
   LABEL_NAME_CENTER_Y,
   MAX_MANUAL_OFFSET_PX,
   DEFAULT_DISPLAY_COLUMNS,
+  DEFAULT_LABEL_SCALE,
+  LABEL_SCALE_MIN,
+  LABEL_SCALE_MAX,
   applyLabelOffset,
   buildLabelText,
   labelFitsBounds,
   normalizeDisplayColumns,
   normalizeLabelOffset,
   normalizeLabelOffsetMap,
+  normalizeLabelScale,
   placeLabel,
   resolveLabelLayout,
+  scaledLabelMetrics,
 } from '../../src/video/layout/labelPlacement.ts';
 import {theme} from '../../src/config/theme.ts';
 import {
@@ -1300,7 +1305,7 @@ test('预览图：排名读数由服务端下发的矩形 + 标尺绘制，不�
 
   // 服务端把 labels / labelStyle 一起回给预览页。
   assert.ok(/labels:\s*rankingLabelsPayload\(/.test(serverSource), '预览响应应带 labels');
-  assert.ok(/labelStyle:\s*labelStyle\(\)/.test(serverSource), '预览响应应带 labelStyle');
+  assert.ok(/labelStyle:\s*labelStyle\(labelScale\)/.test(serverSource), '预览响应应带 labelStyle');
   assert.ok(
     /placeRankingLabels\(/.test(serverSource) &&
       /auditSafeArea[\s\S]{0,600}placeRankingLabels\(viewport, labelOffsets\)/.test(
@@ -1635,8 +1640,11 @@ test('显示列：UI / 预览 / 成片 / timeline 四处同源', () => {
   );
   assert.ok(/text\.lines/.test(html), '预览要按服务端下发的动态行绘制');
 
-  // 渲染端：按共享 layout 出行，文字块高度交给 placeLabel。
-  assert.ok(/resolveLabelLayout\(project\.displayColumns\)/.test(mapSource));
+  // 渲染端：按共享 layout（显示列 + 字号倍率）出行，文字块高度交给 placeLabel。
+  assert.ok(
+    /resolveLabelLayout\(project\.displayColumns, project\.labelScale\)/.test(mapSource),
+    '渲染端要把读数字号倍率传给共享排版模块',
+  );
   assert.ok(/labelLayout\.lines\.map/.test(mapSource));
   assert.ok(/box: labelLayout\.box/.test(mapSource));
 
@@ -1769,6 +1777,143 @@ test('显示列：anchorY 在成片 / 预览 / 安全区审计三处同源', () 
   assert.ok(/lineCentreY/.test(placementSource), '要有行视觉中心公式');
   assert.ok(!/LABEL_NAME_CENTER_Y \+ \(box\.height/.test(placementSource),
     '旧的块几何中心公式必须移除');
+});
+
+/* -------------------------------------------------------------------------- *
+ * 读数字号倍率：放大字号只让文字变大，落位（府中心）不随倍率漂移
+ * -------------------------------------------------------------------------- */
+
+test('倍率：hitBox / hitAnchorY 恒按 1× 标尺，不随字号倍率变化', () => {
+  const one = resolveLabelLayout(null, 1);
+  assert.deepEqual(one.hitBox, LABEL_BOX);
+  assert.equal(one.hitAnchorY, LABEL_NAME_CENTER_Y);
+  for (const scale of [1.5, 2, 3, 4]) {
+    const layout = resolveLabelLayout(null, scale);
+    // 放大版仍等比放大字号 / 基线 / 块 / 锚点。
+    assert.equal(layout.box.width, LABEL_BOX.width * scale);
+    assert.ok(Math.abs(layout.anchorY - one.anchorY * scale) < 1e-6,
+      `倍率 ${scale} 的放大锚点应为 ${one.anchorY * scale}`);
+    // 落位参考部分完全不动 —— 这是「倍率一大读数就飞走」的根治点。
+    assert.deepEqual(layout.hitBox, one.hitBox, `倍率 ${scale} 的参考块变了`);
+    assert.equal(layout.hitAnchorY, one.hitAnchorY, `倍率 ${scale} 的参考锚点变了`);
+  }
+  // 显示列变化仍改变参考块高（四行比三行高），与倍率无关。
+  const fourLines = resolveLabelLayout(
+    {provinceTh: true, provinceEn: true, value: true, unit: true}, 2,
+  );
+  assert.equal(fourLines.hitBox.height, LABEL_BOX.height + 27);
+  assert.equal(fourLines.box.height, (LABEL_BOX.height + 27) * 2);
+});
+
+test('倍率：边界收进 + 相邻避让同时生效时，目标行中心不随倍率漂移', () => {
+  const resolution = resolveSafeArea(config, {platform: 'tiktok', description: 'x'.repeat(20)});
+  // 靠右 + 靠下 + 已有相邻读数占位：三条会「推离府中心」的规则一起触发。
+  const bounds = provinceAt(1040, 1650, 160, 140);
+  const cy = (bounds.y0 + bounds.y1) / 2;
+  const occupied = [{x0: 900, y0: 1580, x1: 1130, y1: 1672}];
+  const scales = [1, 1.5, 2, 3, 4];
+  let base = null;
+  let baseConflict = null;
+  for (const scale of scales) {
+    const layout = resolveLabelLayout(null, scale);
+    const placed = placeLabel({
+      ...labelInput(resolution, bounds),
+      box: layout.box,
+      anchorY: layout.anchorY,
+      hitBox: layout.hitBox,
+      hitAnchorY: layout.hitAnchorY,
+      occupied,
+    });
+    const centre = {
+      x: placed.panel[0] + layout.box.width / 2,
+      y: placed.panel[1] + layout.anchorY,
+      shift: placed.hitRect.y0 - (cy - layout.hitAnchorY),
+      conflict: placed.conflict?.code ?? null,
+    };
+    if (scale === 1) {
+      base = centre;
+      baseConflict = centre.conflict;
+      // 默认倍率：参考矩形与真实文字块完全重合，历史落位逐像素不变。
+      assert.deepEqual(placed.hitRect, placed.panelRect);
+    }
+    assert.ok(Math.abs(centre.x - base.x) < 1e-9, `倍率 ${scale} 水平漂移 ${centre.x - base.x}`);
+    assert.ok(Math.abs(centre.y - base.y) < 1e-9, `倍率 ${scale} 纵向漂移 ${centre.y - base.y}`);
+    assert.ok(Math.abs(centre.shift - base.shift) < 1e-9,
+      `倍率 ${scale} 的避让/收进位移变了：${centre.shift} vs ${base.shift}`);
+    assert.equal(centre.conflict, baseConflict,
+      `倍率 ${scale} 凭空冒出越界告警`);
+  }
+  // 反证：不传参考矩形（旧行为）时倍率一大就会把读数推走。
+  const old4 = placeLabel({
+    ...labelInput(resolution, bounds),
+    box: resolveLabelLayout(null, 4).box,
+    anchorY: resolveLabelLayout(null, 4).anchorY,
+    occupied,
+  });
+  const new4 = placeLabel({
+    ...labelInput(resolution, bounds),
+    box: resolveLabelLayout(null, 4).box,
+    anchorY: resolveLabelLayout(null, 4).anchorY,
+    hitBox: resolveLabelLayout(null, 4).hitBox,
+    hitAnchorY: resolveLabelLayout(null, 4).hitAnchorY,
+    occupied,
+  });
+  assert.ok(Math.abs(old4.panel[1] - new4.panel[1]) > 100,
+    '旧实现在 4× 时会把读数推离上百像素，新实现必须不同');
+});
+
+test('倍率：落位参考矩形在共享模块 / 服务端 / 成片三处同源', () => {
+  const serverSource = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const mapSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'), 'utf8',
+  );
+  const placementSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'labelPlacement.ts'), 'utf8',
+  );
+  assert.ok(/hitBox\?: \{width: number; height: number\}/.test(placementSource));
+  assert.ok(/hitAnchorY\?: number/.test(placementSource));
+  assert.ok(/hitBox: viewport\.labelHitBox \?\? undefined/.test(serverSource));
+  assert.ok(/hitBox: labelLayout\.hitBox/.test(mapSource));
+  assert.equal((serverSource.match(/labelHitBox: labelLayout\.hitBox/g) || []).length, 2,
+    '预览 / 生成两处 viewport 都要附上参考块');
+  assert.ok(/labelHitBox: layout\.hitBox/.test(serverSource), 'rankingLabelsPayload 也要附上');
+  assert.ok(/occupied\.push\(auto\.hitRect\)/.test(serverSource), '服务端占位用参考矩形');
+  assert.ok(/occupied\.push\(auto\.hitRect\)/.test(mapSource), '成片占位用参考矩形');
+  assert.ok(/placement\.hitRect/.test(placementSource), '手动偏移也要平移参考矩形');
+});
+
+test('排名数据：导出 JSON 按钮与导入格式同源，可原样往返', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const picker = html.indexOf('id="displayColumnPicker"');
+  const exportBtn = html.indexOf('id="exportJson"');
+  const scale = html.indexOf('id="labelScale"');
+  assert.ok(picker > 0 && exportBtn > picker && scale > exportBtn,
+    '导出按钮要放在「显示列」右侧、读数字号倍率之前');
+  assert.ok(/JSON\.stringify\(\s*data\.map\([\s\S]{0,120}null,\s*2,/.test(html),
+    '导出内容必须是 data 数组的快照（顶层数组，不是对象包裹）');
+  assert.ok(/link\.download = `thailand-ranking-.*\.json`/.test(html),
+    '下载文件名必须是 .json');
+  assert.ok(/type: "application\/json;charset=utf-8"/.test(html), 'Blob MIME 必须是 JSON');
+  // 导入端仍是「顶层数组 → data = parsed → render()」，导出文件才能被直接读回。
+  assert.ok(/if \(!Array\.isArray\(parsed\)\)/.test(html));
+  assert.ok(/data = parsed;\s*\n\s*render\(\);/.test(html));
+
+  // 运行时往返：取出页面里的 jsonSafe，验证 6 列逐字段一致（含缺失值）。
+  const safeMatch = /const jsonSafe = \(value\) => \{[\s\S]*?\n    \};/.exec(html);
+  assert.ok(safeMatch, '导出前要有 JSON 安全化函数');
+  const jsonSafe = new Function(`${safeMatch[0]}; return jsonSafe;`)();
+  const rows = [
+    {rank: 1, provinceId: 'TH-10', provinceEn: 'Bangkok', provinceTh: 'กรุงเทพมหานคร', value: 12500, unit: 'คน'},
+    {rank: 2, provinceId: 'TH-50', provinceEn: 'Chiang Mai', provinceTh: 'เชียงใหม่', value: 9800, unit: undefined},
+  ];
+  const imported = JSON.parse(JSON.stringify(rows.map(jsonSafe), null, 2));
+  assert.equal(imported.length, rows.length, '行数不变');
+  for (const key of ['rank', 'provinceId', 'provinceEn', 'provinceTh', 'value', 'unit']) {
+    assert.equal(imported[0][key], rows[0][key], `第 1 行 ${key} 往返一致`);
+    assert.equal(imported[1][key], rows[1][key] ?? null, `第 2 行 ${key} 往返一致`);
+  }
+  assert.ok(Object.prototype.hasOwnProperty.call(imported[1], 'unit'),
+    '缺失字段转成 null 后仍保留键，导入后不会少一列');
 });
 
 /* -------------------------------------------------------------------------- *
@@ -1967,6 +2112,66 @@ test('标题：每行字号可单独配置，缺省时三行仍等大', () => {
   assert.ok(estimateTextEm(longCore) * sizes[1] <= maxWidth, '缩后仍不超屏');
 });
 
+test('字号框：显式字号优先于自动缩字，默认仍防超屏', () => {
+  // 2026-12-02 修「长标题填 100 却没变化、两边留白多」：fitFontSize 的缩字
+  // 上限会让 68/100/200 全部塌缩到同一个值，字号框形同虚设。
+  const long = 'THAILAND PROVINCE RANKING';
+  const maxWidth = TITLE_CANVAS_WIDTH - 2 * TITLE_SIDE_PADDING;
+  const fitCap = fitFontSize(long, TITLE_UNIFORM_FONT, maxWidth);
+  assert.ok(fitCap < TITLE_UNIFORM_FONT, '长文本确实存在缩字上限');
+
+  // 没动字号框（默认 68）：仍按 fitFontSize 缩到上限，默认观感不变、不超屏。
+  const dflt = resolveTitleLayout({titleLines: {head: 'DATA', core: long, sub: 'TOP 10'}});
+  assert.equal(dflt.lines[1].fontSize, fitCap, '默认仍自动缩字防超屏');
+  assert.ok(estimateTextEm(long) * dflt.lines[1].fontSize <= maxWidth, '默认缩后不超屏');
+  // 填了默认值 68 等同于没动。
+  assert.equal(
+    resolveTitleLayout({
+      titleLines: {core: long},
+      titleFontSizes: {head: 68, core: 68, sub: 68},
+    }).lines[0].fontSize,
+    fitCap,
+    '填默认字号仍走自动缩字',
+  );
+
+  // 显式改过字号（≠ 68）：完全尊重用户填的值，长文本也变大、不再塌缩到上限。
+  for (const size of [80, 100, 150, 200]) {
+    const r = resolveTitleLayout({
+      titleLines: {head: 'DATA', core: long, sub: 'TOP 10'},
+      titleFontSizes: {head: 68, core: size, sub: 68},
+    });
+    assert.equal(r.lines[1].fontSize, size, `核心填 ${size} 就真的是 ${size}`);
+    assert.equal(r.lines[0].fontSize, TITLE_UNIFORM_FONT, '头行没动仍保持默认');
+    assert.equal(r.lines[2].fontSize, TITLE_UNIFORM_FONT, '次级行没动仍保持默认');
+    assert.equal(r.lines[1].lineHeight, Math.round(size * TITLE_LINE_HEIGHT_RATIO),
+      '行高/条带高度随之变化');
+  }
+  // 显式小字号同样直接生效。
+  assert.equal(
+    resolveTitleLayout({
+      titleLines: {core: long},
+      titleFontSizes: {head: 68, core: 40, sub: 68},
+    }).lines[0].fontSize,
+    40,
+    '显式小字号不被自动缩字改动',
+  );
+
+  // 附言三行同理：长英文/泰文行填大字号直接生效，默认仍 22。
+  const ps = ['数据来源', 'DATA SOURCE 2026', 'อัปเดตล่าสุด'];
+  assert.deepEqual(
+    resolveTitleLayout({titleLines: {}, postscript: ps}).postscript.map((l) => l.fontSize),
+    [POSTSCRIPT_BASE_FONT, POSTSCRIPT_BASE_FONT, POSTSCRIPT_BASE_FONT],
+    '附言默认仍是 22',
+  );
+  assert.deepEqual(
+    resolveTitleLayout({
+      titleLines: {}, postscript: ps, postscriptFontSizes: [100, 100, 100],
+    }).postscript.map((l) => l.fontSize),
+    [100, 100, 100],
+    '附言三行显式字号全部生效（长行也不再被压）',
+  );
+});
+
 test('附言：每行字号按原始行号对应，空行不占位也不错位', () => {
   const layout = resolveTitleLayout({
     titleLines: {core: 'TITLE'},
@@ -2002,6 +2207,114 @@ test('字号框：规整范围、非法回落、缺省回落', () => {
   assert.equal(normalizeFontSize(9999, 68), FONT_SIZE_MAX, '超大值夹到上限');
   assert.deepEqual(normalizeTitleFontSizes(undefined), {head: 68, core: 68, sub: 68});
   assert.deepEqual(normalizePostscriptFontSizes(undefined), [22, 22, 22]);
+});
+
+test('读数字号倍率：默认 1 逐像素不变，2 倍整套标尺等比放大', () => {
+  // 规整：非法 / 非正回落 1，数字字符串也吃，越界夹到 [0.5, 4]。
+  for (const bad of [undefined, null, '', 'abc', 0, -3, Number.NaN]) {
+    assert.equal(normalizeLabelScale(bad), DEFAULT_LABEL_SCALE, `${String(bad)} 回落默认`);
+  }
+  assert.equal(normalizeLabelScale('2'), 2, '字符串倍率');
+  assert.equal(normalizeLabelScale('1.25'), 1.25, '支持小数');
+  assert.equal(normalizeLabelScale(0.1), LABEL_SCALE_MIN, '夹到下限');
+  assert.equal(normalizeLabelScale(99), LABEL_SCALE_MAX, '夹到上限');
+
+  // 内部默认 1：既有版面逐像素不变（三行 / 基线 / 字号 / 块 / 锚点）。
+  const base = resolveLabelLayout(null);
+  assert.deepEqual(resolveLabelLayout(null, 1), base, '显式 1 与缺省完全一致');
+  assert.deepEqual(base.lines.map((l) => l.fontSize), [
+    LABEL_FONT_SIZE.rank, LABEL_FONT_SIZE.name, LABEL_FONT_SIZE.value,
+  ]);
+  assert.deepEqual(base.box, {width: LABEL_BOX.width, height: LABEL_BOX.height});
+  assert.equal(base.anchorY, LABEL_NAME_CENTER_Y);
+
+  // 2 倍：字号 / 基线 / 文字块 / 行距 / 名字中心 / 避让上限一起等比放大。
+  const m = scaledLabelMetrics(2);
+  assert.equal(m.scale, 2);
+  assert.deepEqual(m.font, {
+    rank: LABEL_FONT_SIZE.rank * 2,
+    name: LABEL_FONT_SIZE.name * 2,
+    english: LABEL_FONT_SIZE.english * 2,
+    value: LABEL_FONT_SIZE.value * 2,
+  });
+  assert.deepEqual(m.box, {width: LABEL_BOX.width * 2, height: LABEL_BOX.height * 2});
+  assert.equal(m.nameCenterY, LABEL_NAME_CENTER_Y * 2);
+
+  const twice = resolveLabelLayout(null, 2);
+  assert.deepEqual(twice.lines.map((l) => l.fontSize),
+    base.lines.map((l) => l.fontSize * 2), '每行字号都翻倍');
+  assert.deepEqual(twice.lines.map((l) => l.baseline),
+    base.lines.map((l) => l.baseline * 2), '行距也等比放大，行与行不会叠在一起');
+  assert.deepEqual(twice.box, {width: LABEL_BOX.width * 2, height: LABEL_BOX.height * 2});
+  assert.equal(twice.anchorY, LABEL_NAME_CENTER_Y * 2,
+    '锚点等比放大，名字行中心仍压在府中心');
+
+  // 落位：放大后的 box / anchorY 仍满足「块顶 = 府中心 − 锚点」。
+  const bounds = {x0: 400, y0: 860, x1: 600, y1: 940};
+  const panelBounds = {x0: 0, y0: 0, x1: 1080, y1: 1920};
+  const placed = placeLabel({
+    bounds, panelBounds, box: twice.box, anchorY: twice.anchorY,
+  });
+  const cy = (bounds.y0 + bounds.y1) / 2;
+  assert.ok(Math.abs(placed.panel[1] + twice.anchorY - cy) < 0.5,
+    '2 倍时目标行中心仍对齐府中心');
+
+  // 四行 + 2 倍：追加行的基线与块高按放大后的行距走。
+  const four = resolveLabelLayout(
+    {provinceTh: true, provinceEn: true, value: true, unit: true}, 2,
+  );
+  assert.equal(four.lines.length, 4);
+  assert.equal(
+    four.box.height,
+    LABEL_BOX.height * 2 + (LABEL_BASELINE.value - LABEL_BASELINE.name) * 2,
+    '四行块高 = 放大后的三行块高 + 一行放大后的行距',
+  );
+});
+
+test('读数字号倍率：网页 → 预览 → 审计 → 成片 → 产物全链路同源', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const server = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const map = fs.readFileSync(
+    path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'), 'utf8',
+  );
+  const types = fs.readFileSync(path.join(root, 'src', 'types.ts'), 'utf8');
+  const shared = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'labelPlacement.ts'), 'utf8',
+  );
+
+  // 共享模块：唯一一份倍率规整与等比放大标尺。
+  assert.ok(/export const normalizeLabelScale/.test(shared), '共享模块提供倍率规整');
+  assert.ok(/export const scaledLabelMetrics/.test(shared), '共享模块提供整套标尺放大');
+  assert.ok(/rawScale\?: unknown/.test(shared), 'resolveLabelLayout 接受倍率参数');
+  assert.ok(/m\.box\.height \+ \(lines\.length - 3\) \* m\.lineStep/.test(shared),
+    '块高按放大后的行距计算');
+
+  // 网页：输入框、默认 2、请求字段、自动重拉预览通道。
+  assert.ok(/id="labelScale"/.test(html), '网页要有读数字号倍率输入框');
+  assert.ok(/labelScale: "2"/.test(html), '网页默认 2 = 放大一倍');
+  assert.ok(/labelScale: \$\("#labelScale"\)\.value/.test(html), 'titleState 要带上倍率');
+  assert.ok(/data-title-input/.test(html), '复用自动持久化与重拉预览的通道');
+
+  // 服务端：预览 + 生成各规整一次，落位 / 审计 / 预览读数 / 产物都带同一份。
+  assert.equal((server.match(/normalizeLabelScale\(body\.labelScale\)/g) || []).length, 2,
+    '预览与生成两个接口都要规整倍率');
+  assert.equal(
+    (server.match(/resolveLabelLayout\(displayColumns, labelScale\)/g) || []).length, 2,
+    '安全区审计的落位也要用放大后的文字块',
+  );
+  assert.ok(/labelStyle\(labelScale\)/.test(server), '预览标尺按倍率放大');
+  assert.ok(/resolveLabelLayout\(columns, labelScale\)/.test(server),
+    '预览读数行按倍率放大');
+  assert.ok(/scale: 1,/.test(server),
+    'labelStyle.scale 恒为 1，避免与 4 分运镜全图缩放叠加成二次放大');
+  assert.ok((server.match(/^\s*labelScale,$/gm) || []).length >= 4,
+    '预览回显 / timeline / render props 都要写入实际生效的倍率');
+
+  // 渲染端与类型。
+  assert.ok(/resolveLabelLayout\(project\.displayColumns, project\.labelScale\)/.test(map));
+  assert.ok(/\[project\.displayColumns, project\.labelScale\]/.test(map),
+    'useMemo 依赖要包含倍率');
+  assert.ok(/labelScale\?: number \| string/.test(types));
 });
 
 test('标题：次级颜色可自调，非法值回落橙；旧 title/subtitle 兼容', () => {
@@ -2051,6 +2364,7 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     'postscript1', 'postscript2', 'postscript3', 'postscriptGap', 'postscriptOffsetX',
     'titleHeadSize', 'titleCoreSize', 'titleSubSize',
     'postscript1Size', 'postscript2Size', 'postscript3Size',
+    'labelScale',
   ]) {
     assert.ok(new RegExp(`id="${id}"`).test(html), `缺少 #${id}`);
   }
@@ -2077,6 +2391,12 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   assert.ok(/normalizePostscriptFontSizes/.test(placement), '附言每行独立字号规整');
   assert.ok(/titleSizes\[key\]/.test(placement), '每行用自己那个字号框的值');
   assert.ok(/postscriptSlots/.test(placement), '附言按原始行号取字号（空行不错位）');
+  // 「显式字号优先」：修「长标题填 100 没变化」，同时保证默认观感不变。
+  assert.ok(placement.includes('const resolveUserFontSize'),
+    '共享模块提供「显式字号优先」解析');
+  assert.ok(/size !== fallback/.test(placement), '只有不等于默认字号才跳过自动缩字');
+  assert.ok((placement.match(/resolveUserFontSize\(/g) || []).length >= 2,
+    '标题行与附言行这两处调用都走该解析');
   assert.ok(/estimateTextEm/.test(placement), '保守 em 估宽（修双重折扣漏缩）');
   assert.ok(!/export const TITLE_CHAR_WIDTH/.test(placement), '旧的双重折扣系数不再导出');
   assert.ok(!/export const visualLength/.test(placement), '旧的视觉长度折算不再导出');
@@ -2091,12 +2411,14 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
   assert.ok(/import "\.\/fonts"/.test(video), '成片要加载 Kanit');
   assert.ok(/staticFile\(file\)/.test(fonts), '字体走 Remotion staticFile');
   assert.ok(/theme\.readoutInk/.test(map), '成片读数改深蓝');
-  // 片尾：全图 / 全部读数回来的那一刻，标题与附言重新淡入，首尾都带标题。
-  assert.ok(/finaleTitleOpacity/.test(video), '片尾有独立的标题淡入曲线');
-  assert.ok(/Math\.max\(introTitleOpacity, finaleTitleOpacity\)/.test(video),
-    '开场淡出与片尾淡入取 max，中间逐府解说段隐藏');
-  assert.ok(/timeline\.finaleAt, timeline\.finaleAt \+ TITLE_FADE_FRAMES/.test(video),
-    '片尾淡入从 finaleAt 起、与全部读数回来同步');
+  // 片尾：回到全图 / 全部读数回来时不再显示标题与附言（2026-12-03 用户要求去掉）。
+  assert.ok(!/finaleTitleOpacity/.test(video), '片尾独立的标题淡入曲线必须移除');
+  assert.ok(!/Math\.max\(introTitleOpacity, finaleTitleOpacity\)/.test(video),
+    '开场淡出与片尾淡入取 max 的旧逻辑必须移除');
+  assert.ok(!/timeline\.finaleAt, timeline\.finaleAt \+ TITLE_FADE_FRAMES/.test(video),
+    '片尾淡入插值必须移除');
+  assert.ok(/frame >= timeline\.finaleAt \? 0 : introTitleOpacity/.test(video),
+    'finaleAt 之后标题透明度强制归零，片尾一定没有标题与附言');
 
   // 服务端：预览下发、生成写 props/timeline、审计按真实高度。
   assert.ok(/titleLayoutModule = await import/.test(server), '服务端加载共享模块');

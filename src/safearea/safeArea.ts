@@ -196,7 +196,7 @@ export const DEFAULT_SAFE_AREA_CONFIG: ResolvedSafeAreaConfig = {
       verified: false,
       // 2026-11-07.4 起 TikTok 默认四边预留：上 100 / 下 150 / 左 10 / 右 10，
       // 三档描述统一压平为 150px。均为工程初始估值，不是平台官方规范。
-      margins: {top: 100, bottom: 150, left: 10, right: 10},
+      margins: {top: 10, bottom: 20, left: 0, right: 0},
       bottomByTier: {short: 150, medium: 150, long: 150},
       interactiveKeepOut: {x: 1070, y: 650, width: 10, height: 930},
     },

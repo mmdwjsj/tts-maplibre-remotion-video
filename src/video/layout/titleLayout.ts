@@ -10,8 +10,11 @@
  *  - 三行都水平居中；每行右侧各有「字体大小」框，可单独调字号（默认统一
  *    TITLE_UNIFORM_FONT = 68，即不调时三行仍等大）；任一行为空则该行不占位，
  *    三行全空则不画白色条带。
- *  - 每行以自己填的字号为基础上限，内容过长时**该行单独自动缩小**（见
- *    fitFontSize / estimateTextEm）：单行不换行、不超出屏幕、不被容器裁掉。
+ *  - 字号框**显式填过（≠ 默认字号）就以填的值为准**，不再被 fitFontSize 的
+ *    「能放下的最大字号」塌缩压回（修「长标题填 100 却没变化、两边留白多」）；
+ *    没动过的行仍按 fitFontSize 自动缩小防超屏，默认观感不变。附言三行同理。
+ *    见 resolveUserFontSize：显式大字号下超长文字由容器裁切兜底，预览与成片
+ *    同源可见，用户可缩短文案或调小字号。
  *  - 白色条带：40% 不透明度，宽度 = 整个视频屏幕宽（1080），高度 = 三行
  *    实际内容高 + 上下内边距；它只是背景，不参与安全区元素审计。
  *  - 附言：条带下方、右对齐、不在条带上；三行都可空可删，空行不占位。
@@ -356,6 +359,27 @@ export const fitFontSize = (
   return Math.max(min, Math.floor(maxWidth / em));
 };
 
+/**
+ * 字号框语义（2026-12-02 修「长标题填 100 却没变化、两边留白多」）：
+ *
+ * fitFontSize 给出的是「这行文字能放下的最大字号」，只要用户填的字号超过它，
+ * 就一律塌缩到同一个上限值 —— 于是长文本填 68 / 100 / 200 渲染出来完全相同，
+ * 字号框形同虚设，字还被压得偏小、两边留白很多。
+ *
+ * 现在：**用户显式改过字号（≠ 该行默认）就完全尊重填的值**，不再塌缩；只有
+ * 保持默认（没动字号框）时才启用自动缩字防超屏。于是
+ *  - 默认状态（三行 68 / 附言 22）观感完全不变，仍不超屏；
+ *  - 想让字更大就调字号框，立刻生效、两边留白随之减少。
+ * 显式大字号下若文字宽度超过可用宽度，由渲染端 `overflow: hidden` 与预览
+ * viewBox 裁切兜底，两端同源、预览里实时可见；用户可缩短文案或调小字号。
+ */
+const resolveUserFontSize = (
+  text: string,
+  size: number,
+  fallback: number,
+  maxWidth: number,
+): number => (size !== fallback ? size : fitFontSize(text, size, maxWidth));
+
 /* -------------------------------------------------------------------------- *
  * 解析完整版面
  * -------------------------------------------------------------------------- */
@@ -378,9 +402,10 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
   // 一次 fitFontSize：放得下就用填的字号，放不下就单独缩到刚好装得下，绝不
   // 超屏。字号只在这里算一次，渲染端 / 预览 / 安全区审计都读 lines[].fontSize。
   const lines: ResolvedTitleLine[] = presentKeys.map((key) => {
-    const fontSize = fitFontSize(
+    const fontSize = resolveUserFontSize(
       rawLines[key] as string,
       titleSizes[key],
+      TITLE_UNIFORM_FONT,
       maxTextWidth,
     );
     return {
@@ -406,9 +431,10 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     .map((text, index) => ({text, base: psSizes[index]}))
     .filter((slot) => slot.text)
     .map(({text, base}) => {
-      const fontSize = fitFontSize(
+      const fontSize = resolveUserFontSize(
         text,
         base,
+        POSTSCRIPT_BASE_FONT,
         TITLE_CANVAS_WIDTH - 2 * POSTSCRIPT_SIDE_PADDING,
       );
       return {
