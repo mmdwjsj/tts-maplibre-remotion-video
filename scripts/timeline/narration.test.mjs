@@ -6,6 +6,9 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 import {
   alignScriptLines,
@@ -34,12 +37,12 @@ test('泰文真实文案：切在府名上，两段正好拼回整行', () => {
 
 test('生成的英文模板行同样切在府名上', () => {
   const line = buildRankingLine(roiEt);
-  assert.equal(line, 'Rank 3: ร้อยเอ็ด (Roi Et), 5,600');
+  assert.equal(line, 'Rank 3: ร้อยเอ็ด, 5,600');
 
   const parts = splitSpokenLine(line, roiEt);
   assert.deepEqual(parts, [
     {part: 'rank', text: 'Rank 3: '},
-    {part: 'name', text: 'ร้อยเอ็ด (Roi Et), 5,600'},
+    {part: 'name', text: 'ร้อยเอ็ด, 5,600'},
   ]);
   assert.equal(parts.map((part) => part.text).join(''), line);
 });
@@ -99,7 +102,7 @@ test('buildRankingNarration：有真实行就用真实行，没有就用生成�
   assert.equal(generated.text, buildRankingLine(roiEt));
   assert.deepEqual(generated.parts, [
     {part: 'rank', text: 'Rank 3: '},
-    {part: 'name', text: 'ร้อยเอ็ด (Roi Et), 5,600'},
+    {part: 'name', text: 'ร้อยเอ็ด, 5,600'},
   ]);
 
   // 拿到的行不可拆分（整行就是府名）→ 用生成行，而不是产出空段。
@@ -112,6 +115,41 @@ test('buildRankingNarration：有真实行就用真实行，没有就用生成�
     assert.equal(parts.map((part) => part.text).join(''), text);
     parts.forEach((part) => assert.ok(part.text.length > 0));
   });
+});
+
+/* -------------------------------------------------------------------------- *
+ * 府名只念一次：三处解说词模板都不再附括号英文名（2026-12-03）
+ * -------------------------------------------------------------------------- */
+test('解说词只念泰文府名：生成行与三处模板同源，不再附英文括号名', () => {
+  const line = buildRankingLine(roiEt);
+  assert.equal(line, 'Rank 3: ร้อยเอ็ด, 5,600');
+  assert.ok(!line.includes('Roi Et'), '生成行不再含英文名');
+  assert.ok(!line.includes('('), '生成行不再含括号英文名');
+  assert.ok(line.includes('ร้อยเอ็ด'),
+    '泰文府名仍在，splitSpokenLine 才能切在府名上');
+  // 切点仍落在泰文府名上，时间轴的「名字段起点」不会漂移。
+  assert.deepEqual(splitSpokenLine(line, roiEt), [
+    {part: 'rank', text: 'Rank 3: '},
+    {part: 'name', text: 'ร้อยเอ็ด, 5,600'},
+  ]);
+
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const server = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const module = fs.readFileSync(
+    path.join(root, 'src', 'timeline', 'narration.ts'), 'utf8',
+  );
+  for (const [name, source] of [
+    ['网页 narration()', html],
+    ['服务端 fallback', server],
+    ['共享模块 buildRankingLine', module],
+  ]) {
+    assert.ok(!/\(\$\{ranking\.provinceEn\}\)/.test(source),
+      `${name} 不再把英文名写进旁白`);
+  }
+  assert.ok(/const narration = \(ranking\) =>/.test(html) &&
+    /ranking\.provinceTh \|\| ranking\.provinceEn/.test(html),
+    '网页解说词仍用泰文府名（英文名留给画面「显示列」）');
 });
 
 /* -------------------------------------------------------------------------- *

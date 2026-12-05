@@ -23,6 +23,12 @@
  * 找一个完全不重叠的位置（取位移最小的那个），让不开就保持严格对齐、把
  * 重叠如实交给安全区审计。绝不再无限往下平移 —— 那是读数飘到海面上的原因。
  *
+ * 2026-12-03 再加一条硬约束：避让候选必须让「目标行中心」留在**该府自己的
+ * 投影包围盒**内。文字块可以对称地溢出府外，但中心不能离开府 —— 否则名次
+ * 靠后、前面已有一堆常驻读数的府（实测第 10 名 TH-33）会被避让顶到府上方
+ * 90 多像素，看起来就是「数据落在排名府外面」。这条约束与字号倍率无关
+ * （中心 = hitY0 + hitAnchorY），所以 1×~4× 完全一致。
+ *
  * 只保留两条必要的健壮性规则，它们不是第二套布局：
  *
  * 1. **水平 clamp**：府贴着核心区左右边时，文字块整体收进核心区，否则会
@@ -205,6 +211,15 @@ export const placeLabel = ({
   // 读数常驻后相邻小府会撞车：在上下各一个参考块高度内找完全错开的位置，
   // 优先位移最小、其次重叠面积最小。尺度用 hitH（不随倍率变），避让位移
   // 因此不会随字号放大而膨胀；让不开就保持严格对齐，残余重叠交给审计。
+  //
+  // 硬约束：候选位置必须让目标行中心仍落在这个府的包围盒里。目标行中心 =
+  // 候选块顶 + hitA（与倍率无关），文字块本身可以对称溢出府外，但中心一旦
+  // 出府，读数就整体上飘/下坠到别的府或海面上。府贴核心区边被 clamp 时
+  // baseHitY 可能本来就偏一点，它永远作为兜底候选保留（对齐优先于避让）。
+  const staysOnProvince = (y: number): boolean => {
+    const targetCentreY = y + hitA;
+    return targetCentreY >= bounds.y0 && targetCentreY <= bounds.y1;
+  };
   if (occupied.length > 0) {
     const candidates = new Set<number>([baseHitY]);
     for (const rect of occupied) {
@@ -216,6 +231,7 @@ export const placeLabel = ({
     let best: {y: number; overlap: number; shift: number} | null = null;
     const maxShift = Math.max(MAX_AVOID_SHIFT_PX, hitH);
     for (const candidateY of candidates) {
+      if (candidateY !== baseHitY && !staysOnProvince(candidateY)) continue;
       const shift = Math.abs(candidateY - baseHitY);
       if (shift > maxShift + 1e-9) continue;
       const panel = rectOf(hitX0, candidateY, hitW, hitH);

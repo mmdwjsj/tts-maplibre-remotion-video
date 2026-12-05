@@ -1287,11 +1287,13 @@ const server = http.createServer(async (req, res) => {
                 lineAt(lineOffset + index),
               )
             : null;
+          // 与网页 narration() / narration.ts 的 buildRankingLine 同源：只念
+          // 泰文府名，不附括号英文名（否则泰语 TTS 会把同音的英文名再念一遍）。
           const parts = narration?.parts ?? [
             { part: "rank", text: `Rank ${ranking.rank}: ` },
             {
               part: "name",
-              text: `${ranking.provinceTh || ranking.provinceEn} (${ranking.provinceEn}), ${Number(ranking.value).toLocaleString()}`,
+              text: `${ranking.provinceTh || ranking.provinceEn}, ${Number(ranking.value).toLocaleString()}`,
             },
           ];
           return {

@@ -53,10 +53,10 @@ const LABEL_FADE_OUT_FRAMES = 8;
 const idKey = (value: unknown) => String(value ?? '').trim().toUpperCase();
 
 /**
- * Fill for a revealed province: the rank colour scale (1 → 5), clamped so a
- * ranking longer than the scale reuses the last colour instead of going
- * undefined. Colour, not opacity, carries the rank — the scale stays readable
- * on the light basemap.
+ * Fill for a revealed province: the ten-hue rank colour scale (1 → 10),
+ * clamped so a ranking longer than the scale reuses the last colour instead
+ * of going undefined. Colour, not opacity, carries the rank — the scale stays
+ * readable on the light basemap. Ranks 1-2 are the user-chosen accent oranges.
  */
 const fillForRank = (rank: number): string =>
   theme.rankFill[Math.min(rank, theme.rankFill.length) - 1] ?? theme.rankFallbackFill;
@@ -140,7 +140,7 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
   // jitter, and a readout keeps the exact same spot from the moment it appears to
   // the last frame. Blocks are placed in **rank order**, not reveal order: the
   // narration counts down (5 → 1) while the server-side safe-area audit walks the
-  // ranking (1 → 5), so rank order is the only sequence both sides agree on.
+  // ranking (1 → 10), so rank order is the only sequence both sides agree on.
   //
   // A manual offset (dragged in the web preview) is layered on top of the
   // automatic result, never instead of it: the block is still centred on the

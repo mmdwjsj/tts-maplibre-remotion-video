@@ -673,8 +673,9 @@
     }
 
     /* 陆地配色对齐 src/config/theme.ts（B8）：
-       未上榜府 = 纯白陆地 + 灰色细界，上榜府按名次取色（单一橙色系，
-       名次越靠前越深），填充色由脚本内联写入 —— 与 theme.rankFill 同一套色值。
+       未上榜府 = 纯白陆地 + 灰色细界，上榜府按名次取 10 档不同色相
+       （第 3~10 名越靠前越深，第 1、2 名为强调橙），填充色由脚本内联写入
+       —— 与 theme.rankFill 同一套色值。
        2026-12-01：府界由 #8c9ba5 调淡为 #c7d3db（上榜府白描边 / 当前府橙
        描边不变），与 theme.provinceBorder 同源。 */
     .map path {
@@ -1933,12 +1934,14 @@
         .replace(/^[-.]+|[-.]+$/g, "")
         .slice(0, 100) || "thailand-ranking";
 
+    // 2026-12-03：只念泰文府名，去掉括号里的英文名。泰语 TTS 会把
+    // "(Chiang Mai)" 也读出来，而 Chiang Mai 正是 เชียงใหม่ 的音译，听起来
+    // 像「清迈播报了两遍」。画面「显示列」的英文名仍可勾选显示，互不影响。
+    // 服务端兜底模板见 src/timeline/narration.ts 与 web-server.mjs，三处同源。
     const narration = (ranking) =>
       `อันดับ ${ranking.rank} ${
         ranking.provinceTh || ranking.provinceEn
-      } (${ranking.provinceEn}) มีค่า ${Number(
-        ranking.value,
-      ).toLocaleString()}`;
+      } มีค่า ${Number(ranking.value).toLocaleString()}`;
 
     /* ------------------------------------------------------------------ *
      * Map framing (preview + configuration)
@@ -1948,13 +1951,15 @@
     let previewTimer = null;
     let provinceNames = {};
     /**
-     * 名次色阶 —— 与 `src/config/theme.ts` 的 `rankFill` 逐项对应（单一橙色系，
-     * 名次越靠前越深）。改配色时两边必须一起改，否则预览图与成片会不一致。
+     * 名次色阶 —— 与 `src/config/theme.ts` 的 `rankFill` 逐项对应（10 档不同
+     * 色相，index 0 = 第 1 名 … index 9 = 第 10 名；第 3~10 名越靠前越深，
+     * 第 1、2 名为用户指定的强调橙）。改配色时两边必须一起改，否则预览图与
+     * 成片会不一致。
      */
-    const RANK_FILL = ["#A8400A", "#C5570F", "#E06E17", "#F08838", "#F7A35F"];
+    const RANK_FILL = ["#F56127", "#F5A927", "#7F4CE3", "#4D72E0", "#2795CD", "#25B0A5", "#2FCB63", "#E4A692", "#E1BE8E", "#E0D495"];
     const rankFill = (rank) => {
       // 名次缺失或超出色阶长度时退回末位色，绝不返回 undefined（会变成黑块）。
-      if (!Number.isFinite(rank)) return "#F7A35F";
+      if (!Number.isFinite(rank)) return "#E0D495";
       return RANK_FILL[Math.min(Math.max(rank, 1), RANK_FILL.length) - 1];
     };
     /**

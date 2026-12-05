@@ -27,12 +27,15 @@ const provinceName = (ranking: NarrationRanking) =>
   String(ranking.provinceTh || ranking.provinceEn || "").trim();
 
 /**
- * The line the server writes when the script gives us nothing usable. Kept
- * byte-identical to the historical template so a fallback render still slices
- * the audio the same way it always did.
+ * The line the server writes when the script gives us nothing usable.
+ *
+ * 2026-12-03：只写泰文府名，不再附括号英文名 —— 泰语 TTS 会把
+ * "(Chiang Mai)" 也念出来，而它与泰文名 เชียงใหม่ 几乎同音，听起来像府名
+ * 被播报了两遍。网页 `narration()` 与服务端 fallback 保持同一格式，三处同源。
+ * 去掉英文名不影响 splitSpokenLine：切点仍落在泰文府名上。
  */
 export const buildRankingLine = (ranking: NarrationRanking): string =>
-  `Rank ${ranking.rank}: ${ranking.provinceTh || ranking.provinceEn} (${ranking.provinceEn}), ${Number(
+  `Rank ${ranking.rank}: ${ranking.provinceTh || ranking.provinceEn}, ${Number(
     ranking.value,
   ).toLocaleString()}`;
 

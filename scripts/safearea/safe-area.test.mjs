@@ -1219,7 +1219,11 @@ test('默认参数：四边 100/150/10/10、主体右移 0px、取景远近 100%
 });
 
 /* -------------------------------------------------------------------------- *
- * 配色：预览与成片同一份色阶，且名次越靠前越深
+ * 配色：预览与成片同一份 10 档多色色阶
+ *
+ * 2026-12-04 起由「5 档单一橙色」换成「10 档不同色相」，10 个排名府各一档。
+ * 第 1、2 名是用户指定的强调橙 #F56127 / #F5A927（亮橙，比中段的紫/蓝档亮），
+ * 第 3~10 名仍严格由深到浅。整条序列不再逐档递减是有意为之，测试如实断言。
  * -------------------------------------------------------------------------- */
 
 test('配色：预览页的 RANK_FILL 与 theme.rankFill 逐项相同', () => {
@@ -1233,31 +1237,60 @@ test('配色：预览页的 RANK_FILL 与 theme.rankFill 逐项相同', () => {
     .split(',')
     .map((value) => value.trim().replace(/["']/g, '').toUpperCase())
     .filter(Boolean);
+  assert.equal(preview.length, 10, '10 个排名府各一档');
   assert.deepEqual(preview, theme.rankFill.map((value) => value.toUpperCase()));
+  // 兜底色也要同源：预览页 rankFill() 在名次非法时直接写死了一个色值。
+  const fallback = /if \(!Number\.isFinite\(rank\)\) return "(#[0-9A-Fa-f]{6})"/.exec(html);
+  assert.ok(fallback, '预览页 rankFill() 要有兜底色');
+  assert.equal(fallback[1].toUpperCase(), theme.rankFallbackFill.toUpperCase(),
+    '预览页兜底色与 theme.rankFallbackFill 同源');
 });
 
-test('配色：名次越靠前填色越深，且五档落在同一橙色系', () => {
-  const luminance = (hex) => {
+test('配色：10 档色相互不相同，冠亚军为强调橙，第 3~10 名越靠前越深', () => {
+  const parts = (hex) => {
     const value = Number.parseInt(hex.slice(1), 16);
-    const r = (value >> 16) & 255;
-    const g = (value >> 8) & 255;
-    const b = value & 255;
+    return {r: (value >> 16) & 255, g: (value >> 8) & 255, b: value & 255};
+  };
+  const luminance = (hex) => {
+    const {r, g, b} = parts(hex);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  for (let i = 1; i < theme.rankFill.length; i += 1) {
+  const hue = (hex) => {
+    const {r, g, b} = parts(hex);
+    const rn = r / 255, gn = g / 255, bn = b / 255;
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn), d = max - min;
+    if (d === 0) return -1;
+    let h;
+    if (max === rn) h = ((gn - bn) / d) % 6;
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+    return Math.round(h < 0 ? h + 360 : h);
+  };
+
+  assert.equal(theme.rankFill.length, 10, '色阶必须正好 10 档');
+  assert.equal(new Set(theme.rankFill.map((v) => v.toUpperCase())).size, 10,
+    '10 档色值不能重复');
+  assert.equal(new Set(theme.rankFill.map(hue)).size, 10,
+    '10 档必须是 10 种不同色相');
+  // 用户拍板的冠亚军色，以及超长排名的兜底色。
+  assert.equal(theme.rankFill[0].toUpperCase(), '#F56127', '第 1 名橙红');
+  assert.equal(theme.rankFill[1].toUpperCase(), '#F5A927', '第 2 名橙黄');
+  assert.equal(theme.rankFallbackFill.toUpperCase(),
+    theme.rankFill[9].toUpperCase(), '兜底色 = 最浅的第 10 名');
+  // 第 3~10 名（数组 index 2..9）严格由深到浅。
+  for (let i = 3; i < theme.rankFill.length; i += 1) {
     assert.ok(
       luminance(theme.rankFill[i]) > luminance(theme.rankFill[i - 1]),
       `第 ${i + 1} 名 (${theme.rankFill[i]}) 应比第 ${i} 名 (${theme.rankFill[i - 1]}) 更浅`,
     );
   }
-  // 同一橙色系：红分量最高、蓝分量最低，不与绿色/冷色混用。
-  for (const hex of theme.rankFill) {
-    const value = Number.parseInt(hex.slice(1), 16);
-    const r = (value >> 16) & 255;
-    const g = (value >> 8) & 255;
-    const b = value & 255;
-    assert.ok(r > g && g > b, `${hex} 不是橙色系（需满足 R > G > B）`);
-  }
+  // 冠亚军是亮橙强调色：第 1 名比第 2 名深、第 10 名全场最浅；
+  // 但两者都比中段的紫/蓝档亮，所以**不**要求整条序列逐档递减。
+  assert.ok(luminance(theme.rankFill[0]) < luminance(theme.rankFill[1]),
+    '第 1 名应比第 2 名深');
+  assert.ok(luminance(theme.rankFill[9]) > luminance(theme.rankFill[8]),
+    '第 10 名最浅');
 });
 
 /* -------------------------------------------------------------------------- *
@@ -1785,6 +1818,64 @@ test('显示列：anchorY 在成片 / 预览 / 安全区审计三处同源', () 
 });
 
 /* -------------------------------------------------------------------------- *
+ * 避让不得把读数顶出排名府（2026-12-03）
+ *
+ * 名次靠后的府前面已有一堆常驻读数，避让会在「上下各一个块高」内找不重叠
+ * 的位置。旧逻辑只比较重叠面积 / 位移，完全可能选一个「无重叠但已跑到府
+ * 外」的候选 —— 实测第 10 名 TH-33 在「只勾数值」时被顶到府中心上方
+ * 90.7px，读数块与府只有 5% 的纵向覆盖，看起来就是「数据落在排名府外面」。
+ * 现在避让候选必须让目标行中心留在该府自己的 bbox 内。
+ * -------------------------------------------------------------------------- */
+
+test('避让：目标行中心始终留在该府包围盒内，不会被顶到府外', () => {
+  const resolution = resolveSafeArea(config, {
+    platform: 'tiktok',
+    description: 'x'.repeat(20),
+  });
+  // 真实第 10 名 TH-33 (ศรีสะเกษ) 的投影包围盒，府本身不大。
+  const bounds = {x0: 799.03, y0: 697.55, x1: 924.31, y1: 855.43};
+  const cy = (bounds.y0 + bounds.y1) / 2;
+  // 前面常驻读数占位：让「往府外让」的候选变成唯一无重叠的诱饵。
+  const occupied = [{x0: 750, y0: 700.8, x1: 980, y1: 900}];
+  const columnSets = [
+    ['只勾数值', {provinceTh: false, provinceEn: false, value: true, unit: false}],
+    ['默认三行', {provinceTh: true, provinceEn: false, value: true, unit: true}],
+  ];
+  for (const [name, columns] of columnSets) {
+    let base = null;
+    for (const scale of [1, 2, 4]) {
+      const layout = resolveLabelLayout(columns, scale);
+      const placed = placeLabel({
+        ...labelInput(resolution, bounds),
+        box: layout.box,
+        anchorY: layout.anchorY,
+        hitBox: layout.hitBox,
+        hitAnchorY: layout.hitAnchorY,
+        occupied,
+      });
+      const targetY = placed.panel[1] + layout.anchorY;
+      assert.ok(
+        targetY >= bounds.y0 && targetY <= bounds.y1,
+        `${name} / 倍率 ${scale}：目标行中心 ${targetY.toFixed(1)} 跑出府 bbox [${bounds.y0}, ${bounds.y1}]`,
+      );
+      // 参考块与真实块算出的目标行中心一致 —— 倍率只改字的大小，不改落位。
+      assert.ok(
+        Math.abs(targetY - (placed.hitRect.y0 + layout.hitAnchorY)) < 1e-9,
+        `${name} / 倍率 ${scale}：参考块与真实块的目标行中心不一致`,
+      );
+      if (base === null) base = targetY;
+      assert.ok(
+        Math.abs(targetY - base) < 1e-9,
+        `${name} / 倍率 ${scale} 纵向漂移 ${targetY - base}`,
+      );
+    }
+    // 让不开时回落到严格对齐：目标行中心就是府中心。
+    assert.ok(Math.abs(base - cy) < 1e-9,
+      `${name}：避让失效时应回落到「目标行中心 = 府中心」`);
+  }
+});
+
+/* -------------------------------------------------------------------------- *
  * 读数字号倍率：放大字号只让文字变大，落位（府中心）不随倍率漂移
  * -------------------------------------------------------------------------- */
 
@@ -1885,6 +1976,14 @@ test('倍率：落位参考矩形在共享模块 / 服务端 / 成片三处同�
   assert.ok(/occupied\.push\(auto\.hitRect\)/.test(serverSource), '服务端占位用参考矩形');
   assert.ok(/occupied\.push\(auto\.hitRect\)/.test(mapSource), '成片占位用参考矩形');
   assert.ok(/placement\.hitRect/.test(placementSource), '手动偏移也要平移参考矩形');
+  // 避让候选必须留在府上：这条纯函数约束同时作用于服务端预览与成片渲染，
+  // 因为两边调的都是同一个 placeLabel。
+  assert.ok(/const staysOnProvince = \(y: number\)/.test(placementSource),
+    '共享落位模块要有「目标行中心留在府 bbox 内」的硬约束');
+  assert.ok(
+    /candidateY !== baseHitY && !staysOnProvince\(candidateY\)/.test(placementSource),
+    '避让候选要过滤掉把读数顶出府的位置，严格对齐永远保留为兜底',
+  );
 });
 
 test('排名数据：导出 JSON 按钮与导入格式同源，可原样往返', () => {
