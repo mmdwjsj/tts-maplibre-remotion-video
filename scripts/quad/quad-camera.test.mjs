@@ -35,14 +35,17 @@ test('分区映射覆盖 77 府，颜色区数量与确认后的归属一致', (
   for (const zone of Object.values(quad.PROVINCE_ZONES)) {
     counts[zone] = (counts[zone] ?? 0) + 1;
   }
-  // 春武里 TH-20、罗勇 TH-21 位于东北/中部框交叉带，用户确认固定归中部。
-  assert.deepEqual(counts, {north: 20, northeast: 26, central: 17, south: 14});
+  // 春武里 TH-20、罗勇 TH-21 在东北/中部框交叉带，那空那育 TH-26 在中部
+  // 北缘；三府均由用户确认固定归中部。
+  assert.deepEqual(counts, {north: 20, northeast: 25, central: 18, south: 14});
   assert.equal(quad.zoneOfProvince('th-50'), 'north');
   assert.equal(quad.zoneOfProvince('TH-34'), 'northeast');
   assert.equal(quad.zoneOfProvince('TH-10'), 'central');
   assert.equal(quad.zoneOfProvince('TH-96'), 'south');
   assert.equal(quad.zoneOfProvince('TH-20'), 'central', '春武里归中部');
   assert.equal(quad.zoneOfProvince('TH-21'), 'central', '罗勇归中部');
+  assert.equal(quad.zoneOfProvince('TH-26'), 'central', '那空那育归中部');
+  assert.equal(quad.zoneOfProvince('th-26'), 'central', '大小写不敏感');
   assert.equal(quad.zoneOfProvince('TH-99'), null);
 });
 
@@ -197,6 +200,30 @@ test('镜头序列：开场到首个分区、同区不运镜、跨区才运镜�
   assert.equal(at(200).to, 'northeast');
   assert.equal(at(290).to, 'country');
   assert.equal(at(290).progress, 1, '片尾固定在全图');
+});
+
+test('那空那育 TH-26 归中部：解说它时镜头落到中部框', () => {
+  // 若误归东北部，TH-26 与前面的 TH-34 同区，运镜会被推迟到 TH-10 才发生。
+  const shots = quad.buildCameraShots(
+    [
+      {provinceId: 'TH-34', windowStart: 20, revealAt: 50}, // 东北
+      {provinceId: 'TH-26', windowStart: 90, revealAt: 120}, // 中部（本次改归）
+      {provinceId: 'TH-10', windowStart: 210, revealAt: 240}, // 中部（同区不再运镜）
+    ],
+    {start: 0, end: 50},
+    150,
+    170,
+  );
+  assert.deepEqual(
+    shots.map((s) => [s.from, s.to]),
+    [
+      ['country', 'northeast'],
+      ['northeast', 'central'],
+      ['central', 'country'],
+    ],
+  );
+  assert.equal(shots[1].start, 90, '跨区运镜由 TH-26 自己触发');
+  assert.equal(shots.length, 3, 'TH-26 与 TH-10 同属中部，不额外产生运镜');
 });
 
 test('整体模式（默认）不产生任何镜头切换', () => {

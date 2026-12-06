@@ -39,9 +39,9 @@ export const QUAD_ZONE_LABELS: Record<QuadZoneId, string> = {
  * 府 → 分区。由示意图逐像素颜色采样 + 77 府多边形内多点投票还原，
  * 边界府（如信武里、巴蜀）按图中颜色占优的一侧归属。
  *
- * 北部 / 橙 20，东北部 / 绿 26，中部 / 红 17（含东部沿海春武里、罗勇），
- * 南部 / 灰 14。春武里 / 罗勇位于东北部与中部取景框的交叉带，按用户确认
- * 固定归入中部。
+ * 北部 / 橙 20，东北部 / 绿 25，中部 / 红 18，南部 / 灰 14（合计 77）。
+ * 春武里 / 罗勇位于东北部与中部取景框的交叉带、那空那育位于中部北缘，
+ * 三府均由用户确认固定归入中部（TH-26 于 2026-12-06 由东北部改归中部）。
  */
 export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   // 北部 · 橙
@@ -77,7 +77,6 @@ export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   'TH-42': 'northeast',
   'TH-44': 'northeast',
   'TH-49': 'northeast',
-  'TH-26': 'northeast',
   'TH-48': 'northeast',
   'TH-30': 'northeast',
   'TH-39': 'northeast',
@@ -108,9 +107,10 @@ export const PROVINCE_ZONES: Record<string, QuadZoneId> = {
   'TH-75': 'central',
   'TH-19': 'central',
   'TH-72': 'central',
-  // 东部沿海两府位于东北/中部框交叉带，用户确认固定归中部。
+  // 东北/中部取景框交叉带与中部北缘，用户确认固定归中部。
   'TH-20': 'central', // 春武里 Chon Buri
   'TH-21': 'central', // 罗勇 Rayong
+  'TH-26': 'central', // 那空那育 Nakhon Nayok（2026-12-06 由东北部改归中部）
   // 南部 · 灰
   'TH-86': 'south',
   'TH-81': 'south',
