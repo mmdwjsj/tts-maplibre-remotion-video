@@ -187,6 +187,18 @@ try {
   );
 }
 
+/**
+ * 排名数值 → 展示文本：千分位 + 最多 7 位小数。
+ *
+ * `toLocaleString()` 不带 options 只有 3 位小数（`0.12345678` 会变成 `0.123`），
+ * 2026-12-06 起统一走共享模块的 `formatRankingValue`；模块加载失败时内联
+ * 同款 options 兜底，预览读数与 TTS 兜底文案仍与成片一字不差。
+ */
+const formatRankingValue = (value) =>
+  labelPlacementModule
+    ? labelPlacementModule.formatRankingValue(value)
+    : Number(value).toLocaleString("en-US", {maximumFractionDigits: 7});
+
 /** 标题三行 / 附言三行的共享排版：预览下发与成片、审计同一份数值。 */
 let titleLayoutModule = null;
 try {
@@ -478,7 +490,7 @@ const rankingLabelsPayload = (
       const valueText =
         row.valueLabel ??
         (Number.isFinite(Number(row.value))
-          ? Number(row.value).toLocaleString()
+          ? formatRankingValue(row.value)
           : String(row.value ?? ""));
       // 单位：网页表格里每行自己填的 `unit` 优先，没这个字段才回退到项目级
       // `unit`（兼容旧 API 调用）；留空则只有数值。直接跟在数值后面，成片
@@ -1293,7 +1305,7 @@ const server = http.createServer(async (req, res) => {
             { part: "rank", text: `Rank ${ranking.rank}: ` },
             {
               part: "name",
-              text: `${ranking.provinceTh || ranking.provinceEn}, ${Number(ranking.value).toLocaleString()}`,
+              text: `${ranking.provinceTh || ranking.provinceEn}, ${formatRankingValue(ranking.value)}`,
             },
           ];
           return {

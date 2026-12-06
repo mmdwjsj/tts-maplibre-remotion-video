@@ -46,6 +46,8 @@ import {
   LABEL_SCALE_MAX,
   applyLabelOffset,
   buildLabelText,
+  VALUE_MAX_FRACTION_DIGITS,
+  formatRankingValue,
   labelFitsBounds,
   normalizeDisplayColumns,
   normalizeLabelOffset,
@@ -2644,4 +2646,77 @@ test('标题：UI / 预览 / 成片 / 服务端 / 字体 / 配色同源', () => 
     /postscriptFontSizes: project\.postscriptFontSizes/.test(video),
     '渲染端把项目字号交给 resolveTitleLayout');
   assert.ok(/"\.ttf": "font\/ttf"/.test(server), '字体静态路由有正确 MIME');
+});
+
+/* -------------------------------------------------------------------------- *
+ * 排名数值小数位：3 位 → 7 位（2026-12-06）
+ *
+ * 旧实现散落 5 处 `Number(value).toLocaleString()`，不传 options 时按
+ * Intl.NumberFormat 默认 maximumFractionDigits=3 格式化，0.1234567 会被显示
+ * 成 0.123。现在统一到共享的 formatRankingValue（最多 7 位）。
+ * -------------------------------------------------------------------------- */
+
+test('数值格式：最多 7 位小数，3 位以内 / 整数逐字符不变', () => {
+  assert.equal(VALUE_MAX_FRACTION_DIGITS, 7);
+  assert.equal(formatRankingValue(0.1234567), '0.1234567', '7 位小数完整保留');
+  assert.equal(formatRankingValue(1797293.1234567), '1,797,293.1234567',
+    '千分位与 7 位小数共存');
+  assert.equal(formatRankingValue(1.23456789), '1.2345679', '超过 7 位四舍五入');
+  assert.equal(formatRankingValue(0.00000012345), '0.0000001', '微小值不再变成 0');
+  assert.equal(formatRankingValue(1797293), '1,797,293', '整数不变');
+  assert.equal(formatRankingValue(850), '850', '不补零成 850.0000000');
+  assert.equal(formatRankingValue(1234.5), '1,234.5', '短小数不变');
+  assert.equal(formatRankingValue(0.123), '0.123', '3 位以内与旧版一致');
+  assert.equal(formatRankingValue(NaN), 'NaN', '非数值与原 toLocaleString 语义一致');
+  assert.equal(formatRankingValue(undefined), '');
+});
+
+test('数值格式：画面读数（含单位）与 valueLabel 优先规则仍生效', () => {
+  const row = {rank: 4, provinceTh: 'เชียงใหม่', value: 0.1234567, unit: 'คน'};
+  assert.equal(buildLabelText(row, DEFAULT_DISPLAY_COLUMNS, '').value, '0.1234567 คน');
+  // 行级 valueLabel 是用户自定义的显示文本，仍优先于数值格式化。
+  assert.equal(
+    buildLabelText({...row, valueLabel: '约 1.2345678'}, DEFAULT_DISPLAY_COLUMNS, '').value,
+    '约 1.2345678 คน',
+  );
+  // 取消「单位」后只剩数值；取消「数值」后只剩单位。
+  assert.equal(
+    buildLabelText(row, {...DEFAULT_DISPLAY_COLUMNS, unit: false}, '').value,
+    '0.1234567',
+  );
+});
+
+test('数值格式：成片 / 预览 / TTS / 网页解说词 / 表格五处同源', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const server = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const placement = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'labelPlacement.ts'), 'utf8');
+  const narration = fs.readFileSync(
+    path.join(root, 'src', 'timeline', 'narration.ts'), 'utf8');
+
+  assert.ok(/export const VALUE_MAX_FRACTION_DIGITS = 7/.test(placement),
+    '共享模块定义 7 位上限');
+  assert.ok(/maximumFractionDigits: VALUE_MAX_FRACTION_DIGITS/.test(placement) &&
+    /toLocaleString\("en-US"/.test(placement),
+    '共享模块固定 locale 并按上限格式化');
+  assert.ok(/const valueText = row\.valueLabel \?\? formatRankingValue\(row\.value\)/.test(placement),
+    'buildLabelText（成片读数）走共享函数');
+  assert.ok(/formatRankingValue\(ranking\.value\)/.test(narration),
+    'narration.ts 的兜底解说词走共享函数');
+  assert.ok(/const formatRankingValue = \(value\) =>/.test(server) &&
+    /labelPlacementModule\.formatRankingValue\(value\)/.test(server),
+    '服务端包装函数优先复用共享模块');
+  assert.ok(/formatRankingValue\(row\.value\)/.test(server), '预览读数走同一个函数');
+  assert.ok(/formatRankingValue\(ranking\.value\)/.test(server), 'TTS 兜底文案走同一个函数');
+  assert.ok(/const VALUE_MAX_FRACTION_DIGITS = 7/.test(html) &&
+    /formatRankingValue\(ranking\.value\)/.test(html), '网页解说词内联等价实现');
+  assert.ok(/input\.step = key === "value" \? "0\.0000001" : "1"/.test(html),
+    '表格数值列放开到 7 位小数（名次列仍是整数）');
+  // 旧的裸格式化调用不能复活：这些具体写法一旦出现就回落到 3 位。
+  for (const [name, src] of [
+    ['预览页', html], ['服务端', server], ['解说词模块', narration], ['排版模块', placement],
+  ]) {
+    assert.ok(!/Number\((?:ranking|row)\.value\)\.toLocaleString\(\)/.test(src),
+      `${name} 不应再有不带 options 的裸 toLocaleString()`);
+  }
 });

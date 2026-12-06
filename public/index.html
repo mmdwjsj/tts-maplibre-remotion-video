@@ -1938,10 +1938,20 @@
     // "(Chiang Mai)" 也读出来，而 Chiang Mai 正是 เชียงใหม่ 的音译，听起来
     // 像「清迈播报了两遍」。画面「显示列」的英文名仍可勾选显示，互不影响。
     // 服务端兜底模板见 src/timeline/narration.ts 与 web-server.mjs，三处同源。
+    //
+    // 2026-12-06：数值最多 7 位小数。`toLocaleString()` 不传 options 时按
+    // Intl 默认 maximumFractionDigits=3 格式化，0.12345678 会被念成 0.123；
+    // 这里与画面读数 / 服务端兜底共用同一套规则（见 labelPlacement.ts 的
+    // VALUE_MAX_FRACTION_DIGITS / formatRankingValue），网页内联等价实现。
+    const VALUE_MAX_FRACTION_DIGITS = 7;
+    const formatRankingValue = (value) =>
+      Number(value).toLocaleString("en-US", {
+        maximumFractionDigits: VALUE_MAX_FRACTION_DIGITS,
+      });
     const narration = (ranking) =>
       `อันดับ ${ranking.rank} ${
         ranking.provinceTh || ranking.provinceEn
-      } มีค่า ${Number(ranking.value).toLocaleString()}`;
+      } มีค่า ${formatRankingValue(ranking.value)}`;
 
     /* ------------------------------------------------------------------ *
      * Map framing (preview + configuration)
@@ -3501,6 +3511,9 @@
           const td = document.createElement("td");
           const input = document.createElement("input");
           input.type = "number";
+          // 数值列放开到 7 位小数（名次列仍是整数）；step 影响上下箭头与
+          // 浏览器校验，不截断手输的值。与 formatRankingValue 的上限一致。
+          input.step = key === "value" ? "0.0000001" : "1";
           input.value = ranking[key] ?? "";
           input.addEventListener("input", (event) => {
             ranking[key] = Number(event.target.value);

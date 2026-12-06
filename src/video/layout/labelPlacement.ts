@@ -634,6 +634,30 @@ export const resolveLabelLayout = (
   return {...scaled, hitBox: hit.box, hitAnchorY: hit.anchorY};
 };
 
+/**
+ * 排名数值显示为文本时允许的最多小数位。
+ *
+ * `Number.prototype.toLocaleString()` 不传 options 时按 Intl.NumberFormat 默认
+ * `maximumFractionDigits: 3` 格式化 —— 这就是「数值只允许 3 位小数」的根源：
+ * 输入 0.12345678 会显示成 0.123。2026-12-06 放开到 7 位。
+ *
+ * 只设 maximum、不设 minimum：整数与短小数保持原样（850 仍是 "850"、
+ * 1,797,293 仍是 "1,797,293"），不会补成 850.0000000；超过 7 位的按 Intl
+ * 规则四舍五入。改动前 3 位以内的数据输出逐字符不变。
+ */
+export const VALUE_MAX_FRACTION_DIGITS = 7;
+
+/** 千分位 + 最多 7 位小数；渲染端 / 预览 / 解说词共用，保证一字不差。 */
+export const formatRankingValue = (value: unknown): string => {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value ?? "");
+  // 显式 en-US：服务端与浏览器运行时 locale 可能不同，固定后千分位与小数点
+  // 始终一致；对 3 位以内的旧数据输出与从前逐字符相同。
+  return numeric.toLocaleString("en-US", {
+    maximumFractionDigits: VALUE_MAX_FRACTION_DIGITS,
+  });
+};
+
 export type LabelTextRow = {
   rank: number | string;
   provinceEn?: string;
@@ -651,11 +675,7 @@ export const buildLabelText = (
   fallbackUnit?: unknown,
 ): Record<LabelLineKey, string> => {
   const c = normalizeDisplayColumns(columns);
-  const valueText =
-    row.valueLabel ??
-    (Number.isFinite(Number(row.value))
-      ? Number(row.value).toLocaleString()
-      : String(row.value ?? ""));
+  const valueText = row.valueLabel ?? formatRankingValue(row.value);
   const unitText = String(row.unit ?? fallbackUnit ?? "").trim();
   const pieces: string[] = [];
   if (c.value) pieces.push(String(valueText));

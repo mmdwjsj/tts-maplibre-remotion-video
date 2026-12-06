@@ -47,6 +47,17 @@ test('生成的英文模板行同样切在府名上', () => {
   assert.equal(parts.map((part) => part.text).join(''), line);
 });
 
+test('数值最多 7 位小数：0.1234567 不被截成 0.123，整数仍带千分位', () => {
+  const chiangMai = {rank: 4, provinceEn: 'Chiang Mai', provinceTh: 'เชียงใหม่'};
+  assert.equal(buildRankingLine({...chiangMai, value: 0.1234567}),
+    'Rank 4: เชียงใหม่, 0.1234567');
+  assert.equal(buildRankingLine({...chiangMai, value: 1797293.1234567}),
+    'Rank 4: เชียงใหม่, 1,797,293.1234567');
+  assert.equal(buildRankingLine({...chiangMai, value: 1.23456789}),
+    'Rank 4: เชียงใหม่, 1.2345679', '超过 7 位按 Intl 四舍五入');
+  assert.equal(buildRankingLine(roiEt), 'Rank 3: ร้อยเอ็ด, 5,600', '旧整数数据不变');
+});
+
 test('文案里没有府名：退到「名次数字之后」切，仍然铺满整行', () => {
   const parts = splitSpokenLine('อันดับ 3 จังหวัดชายแดนใต้', roiEt);
   assert.deepEqual(parts, [
@@ -162,8 +173,10 @@ const countdownRows = [
   {rank: 2, provinceEn: 'Chon Buri', provinceTh: 'ชลบุรี', value: 980},
   {rank: 3, provinceEn: 'Chiang Mai', provinceTh: 'เชียงใหม่', value: 850},
 ];
+// 模拟用户手写/粘贴的旧文案：数值也按 7 位小数口径格式化，避免这里残留
+// 不带 options 的裸 toLocaleString()（默认只留 3 位）。
 const countdownLine = (r) =>
-  `อันดับ ${r.rank} ${r.provinceTh} (${r.provinceEn}) มีค่า ${r.value.toLocaleString()}`;
+  `อันดับ ${r.rank} ${r.provinceTh} (${r.provinceEn}) มีค่า ${r.value.toLocaleString('en-US', {maximumFractionDigits: 7})}`;
 const revealOrder = [...countdownRows].sort((a, b) => b.rank - a.rank);
 const OPENING = '开场白';
 const CLOSING = '结束语';

@@ -1,7 +1,10 @@
 // The `.ts` extension is deliberate: it keeps this module loadable straight from
 // Node (type stripping) so the web server and `scripts/timeline/*.test.mjs`
 // share exactly one implementation — the same rule `provinceAudit.ts` and
-// `buildTimeline.ts` follow.
+// `buildTimeline.ts` follow. `labelPlacement.ts` is likewise zero-dependency,
+// so the imported value formatter stays loadable without a bundler.
+
+import {formatRankingValue} from '../video/layout/labelPlacement.ts';
 
 /**
  * Turning the ranking table into the narration the engine actually speaks, and
@@ -33,11 +36,12 @@ const provinceName = (ranking: NarrationRanking) =>
  * "(Chiang Mai)" 也念出来，而它与泰文名 เชียงใหม่ 几乎同音，听起来像府名
  * 被播报了两遍。网页 `narration()` 与服务端 fallback 保持同一格式，三处同源。
  * 去掉英文名不影响 splitSpokenLine：切点仍落在泰文府名上。
+ *
+ * 2026-12-06：数值改走共享的 `formatRankingValue`（最多 7 位小数），与画面
+ * 读数、网页解说词一致 —— 旧的 `toLocaleString()` 默认只留 3 位。
  */
 export const buildRankingLine = (ranking: NarrationRanking): string =>
-  `Rank ${ranking.rank}: ${ranking.provinceTh || ranking.provinceEn}, ${Number(
-    ranking.value,
-  ).toLocaleString()}`;
+  `Rank ${ranking.rank}: ${ranking.provinceTh || ranking.provinceEn}, ${formatRankingValue(ranking.value)}`;
 
 /**
  * Splits one spoken line into the rank announcement and the province itself.
