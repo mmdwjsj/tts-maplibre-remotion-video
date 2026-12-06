@@ -62,6 +62,11 @@ const DESIGN_HEIGHT = 1920;
 // （见 titleLayout.ts 的 resolveUserFontSize）。
 // 2026-12-03：标题与附言只是「片头卡」，只在开场出现。片尾回到全图、全部
 // 读数一起回来（finaleAt）时不再重新淡入，中间逐府解说段也保持隐藏。
+// 2026-12-06：新增片头「单位」——附言下方蓝色海洋区域里独立的一行文字，
+// 文本框留空则不画；有值时与标题 / 附言共用同一条淡出曲线（同一个 header
+// 的 opacity + translateY），开场显示、运镜到排名府时消失、片尾不回来。
+// 位置 / 字号 / 颜色 / halo 全部来自 `titleLayout.ts` 的 unitOverlay，
+// 预览 SVG 与成片同读 topFromBand / right，逐像素同源。
 // 排版数值全部来自 `titleLayout.ts`，预览与安全区审计同源。
 
 /** Frames the title takes to fade away once the opening line has been spoken. */
@@ -329,6 +334,11 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
         postscriptOffsetX: project.postscriptOffsetX,
         titleFontSizes: project.titleFontSizes,
         postscriptFontSizes: project.postscriptFontSizes,
+        // 片头「单位」：与预览 / 时间轴回查同一组输入，规整后成 unitOverlay。
+        unitOverlay: project.unitOverlay,
+        unitOverlayFontSize: project.unitOverlayFontSize,
+        unitOverlayOffsetX: project.unitOverlayOffsetX,
+        unitOverlayOffsetY: project.unitOverlayOffsetY,
         title: project.title,
         subtitle: project.subtitle,
       }),
@@ -341,6 +351,10 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       project.postscriptOffsetX,
       project.titleFontSizes,
       project.postscriptFontSizes,
+      project.unitOverlay,
+      project.unitOverlayFontSize,
+      project.unitOverlayOffsetX,
+      project.unitOverlayOffsetY,
       project.title,
       project.subtitle,
     ],
@@ -405,7 +419,9 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
             淡出，片尾回到全图时不重新出现（titleOpacity 在 finaleAt 后归零）。
             行序列 / 逐行可配置字号 / 颜色 / 条带高度全部来自 `titleLayout`，
             所以网页预览、安全区审计与 MP4 看到的是同一份版面。 */}
-        {titleLayout.totalHeight > 0 ? (
+        {/* 只有「单位」有值、标题三行与附言全空时也要渲染 header，
+            否则那一行文字会跟着整个 header 一起消失。 */}
+        {titleLayout.totalHeight > 0 || titleLayout.unitOverlay ? (
           <header
             style={{
               position: "absolute",
@@ -496,6 +512,43 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
                     {line.text}
                   </div>
                 ))}
+              </div>
+            ) : null}
+            {/* 片头「单位」：附言最后一行下方（默认 250px）的蓝色海洋区域，
+                右对齐、深蓝字配白色细描边 halo，样式与附言一致。绝对定位在
+                header 内、不占文档流；top 直接用共享模块的 topFromBand
+                （header 的 top 就是条带顶），左右平移用 offsetX 的 translateX
+                ——与预览 SVG 里的 right 锚点同源。显示时机完全跟随 header
+                的 opacity / translateY，所以开场出现、运镜到排名府时淡出、
+                片尾不回来，与标题和附言一模一样。留空则 unitOverlay 为 null，
+                这一块不渲染。 */}
+            {titleLayout.unitOverlay ? (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: titleLayout.unitOverlay.topFromBand,
+                  boxSizing: "border-box",
+                  width: "100%",
+                  paddingRight: POSTSCRIPT_SIDE_PADDING,
+                  textAlign: "right",
+                  transform: `translateX(${titleLayout.unitOverlay.offsetX}px)`,
+                  height: titleLayout.unitOverlay.lineHeight,
+                  lineHeight: `${titleLayout.unitOverlay.lineHeight}px`,
+                  fontSize: titleLayout.unitOverlay.fontSize,
+                  fontFamily: titleLayout.unitOverlay.fontFamily,
+                  fontWeight: 700,
+                  color: titleLayout.unitOverlay.color,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textShadow: [
+                    `0 0 ${titleLayout.unitOverlay.haloWidth}px ${titleLayout.unitOverlay.halo}`,
+                    `0 0 ${titleLayout.unitOverlay.haloWidth}px ${titleLayout.unitOverlay.halo}`,
+                    `0 0 ${titleLayout.unitOverlay.haloWidth * 2}px ${titleLayout.unitOverlay.halo}`,
+                  ].join(", "),
+                }}
+              >
+                {titleLayout.unitOverlay.text}
               </div>
             ) : null}
           </header>

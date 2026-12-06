@@ -25,6 +25,17 @@
  *  - 附言整体平移：网页「与标题间隔距离」旁的「附言整体平移」框（默认 5px，
  *    可填负数）：正数三行整体右移、负数左移，只改水平位置、不影响总高。规整后
  *    的 postscriptOffsetX 由预览 / 成片同读，见 normalizePostscriptOffsetX。
+ *  - 单位（unitOverlay，2026-12-06）：「3 / 视频与 TTS 设置」里「输出文件名」
+ *    上方新增的一栏，片头卡片上**独立的一行文字**（如「单位：人」），与读数里
+ *    每个府自己的 `unit` 列无关，**不要**和 ProjectData.unit（读数单位兜底）
+ *    混用。文本框留空则完全不画；有值时沿用附言样式（Kanit、深蓝 #123B67、
+ *    白色细描边 halo、右对齐），默认落在附言最后一行下方 250px 的蓝色海洋
+ *    背景上。位置由「左右平移 / 上下平移」两个框调整（默认 0 / 250，可负），
+ *    字号由右侧字号框调（默认 22，显式改过则不再自动缩字）。几何量
+ *    `topFromBand`（相对条带顶）与 `right`（右对齐锚点 x）由这里一次算好，
+ *    预览 SVG 与成片 header 内的绝对定位同读，逐像素同源。它**不占文档流**、
+ *    不计入 `totalHeight`（安全区 header 审计高度不变），显示时机完全跟随
+ *    标题 / 附言的淡出曲线（开场出现、运镜到排名府时消失、片尾不回来）。
  *
  * 这是**唯一**一份标题排版定义：渲染端 `ThailandRankingVideo`、服务端
  * `/api/framing/preview`（下发给网页预览）、以及安全区审计的 `header:title`
@@ -133,6 +144,27 @@ export const POSTSCRIPT_OFFSET_X_MIN = -600;
 export const POSTSCRIPT_OFFSET_X_MAX = 600;
 
 /* -------------------------------------------------------------------------- *
+ * 单位（片头独立一行文字）
+ * -------------------------------------------------------------------------- */
+
+/**
+ * 「单位」上下平移（px）：以**附言最后一行底部**为基准往下 250px，落在蓝色
+ * 海洋背景上（2026-12-06 用户拍板 250）。这是网页「上下平移」框的默认值，
+ * 缺省 / 非法值回落它；填负数可往上移回附言附近。范围给到 ±1200，够在
+ * 1920 高的画布里自由挪动，同时不会把文字推到荒谬的坐标。
+ */
+export const UNIT_OVERLAY_OFFSET_Y = 250;
+export const UNIT_OVERLAY_OFFSET_Y_MIN = -1200;
+export const UNIT_OVERLAY_OFFSET_Y_MAX = 1200;
+/** 「单位」左右平移（px）：以右对齐锚点（画布宽 - 附言右侧留白）为基准，
+ *  默认 0 即与附言右对齐；正数右移 / 负数左移，可填负数。 */
+export const UNIT_OVERLAY_OFFSET_X = 0;
+export const UNIT_OVERLAY_OFFSET_X_MIN = -600;
+export const UNIT_OVERLAY_OFFSET_X_MAX = 600;
+/** 「单位」默认字号：沿用附言基础字号 22；右侧字号框显式改过则以填值为准。 */
+export const UNIT_OVERLAY_BASE_FONT = POSTSCRIPT_BASE_FONT;
+
+/* -------------------------------------------------------------------------- *
  * 数据结构
  * -------------------------------------------------------------------------- */
 
@@ -163,6 +195,29 @@ export type ResolvedPostscriptLine = {
   fontFamily: string;
 };
 
+/**
+ * 片头「单位」文字：留空时整个 TitleLayout.unitOverlay 为 null（预览与成片
+ * 都不画）。几何量在这里一次算好，避免预览 SVG 与成片各自推导位置。
+ */
+export type ResolvedUnitOverlay = {
+  text: string;
+  fontSize: number;
+  lineHeight: number;
+  color: string;
+  fontFamily: string;
+  /** 白色细描边（halo）颜色与宽度，沿用附言，压在亮蓝海洋上可读。 */
+  halo: string;
+  haloWidth: number;
+  /** 实际生效的左右 / 上下平移（px，已规整）。 */
+  offsetX: number;
+  offsetY: number;
+  /** 相对「条带顶」的垂直偏移：成片 header 的 top 就是条带顶，直接用它；
+   *  预览 SVG 用 bandTop + 它，两边同源。附言全空时从条带底起算。 */
+  topFromBand: number;
+  /** 右对齐锚点 x（设计画布坐标）= 画布宽 - 附言右侧留白 + offsetX。 */
+  right: number;
+};
+
 export type TitleLayout = {
   /** 只含有内容的行，顺序固定 头 → 核心 → 次级。 */
   lines: ResolvedTitleLine[];
@@ -180,8 +235,11 @@ export type TitleLayout = {
   postscriptGap: number;
   /** 实际生效的「附言整体平移」（px，规整后；正数右移 / 负数左移）。 */
   postscriptOffsetX: number;
-  /** 条带 + 附言总高（审计用的 header 高度）。 */
+  /** 条带 + 附言总高（审计用的 header 高度）。**不含**单位块：它在 header
+   *  里绝对定位、不占文档流，纳入审计会把 header 矩形凭空拉高 250px。 */
   totalHeight: number;
+  /** 片头「单位」文字；文本框留空时为 null（不画）。 */
+  unitOverlay: ResolvedUnitOverlay | null;
   /** 规整后实际生效的次级颜色（回落默认橙）。 */
   subColor: string;
 };
@@ -203,6 +261,14 @@ export type TitleLayoutInput = {
   titleFontSizes?: unknown;
   /** 附言三行各自的字体大小（按原始行号，最多 3 个）。 */
   postscriptFontSizes?: unknown;
+  /** 片头「单位」文本框内容；空白 / 非字符串一律视为「不显示」。 */
+  unitOverlay?: unknown;
+  /** 「单位」字体大小（px）；缺省 / 非法回落 UNIT_OVERLAY_BASE_FONT（22）。 */
+  unitOverlayFontSize?: unknown;
+  /** 「单位」左右平移（px）；缺省 / 非法回落 0，可负。 */
+  unitOverlayOffsetX?: unknown;
+  /** 「单位」上下平移（px）；缺省 / 非法回落 250，可负。 */
+  unitOverlayOffsetY?: unknown;
   /** 兼容旧 props：没给 titleLines 时，把旧 title 当核心行、subtitle 当次级行。 */
   title?: unknown;
   subtitle?: unknown;
@@ -346,6 +412,39 @@ export const normalizePostscriptFontSizes = (raw: unknown): number[] => {
     normalizeFontSize(values[index], POSTSCRIPT_BASE_FONT),
   );
 };
+
+/** 「单位」文本：非字符串 / 纯空白一律视为没填（不显示）。 */
+export const normalizeUnitOverlayText = (raw: unknown): string => asTrimmed(raw);
+
+/**
+ * 「单位」上下平移规整：与附言间距同一套口径（number / 数字字符串，空白、
+ * NaN、Infinity 回落默认 250，四舍五入取整并夹到 ±1200）。**允许负数**，
+ * 方便把单位往上挪回附言旁。渲染 / 预览 / 时间轴回查都读这一个返回值。
+ */
+export const normalizeUnitOverlayOffsetY = (raw: unknown): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return UNIT_OVERLAY_OFFSET_Y;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return UNIT_OVERLAY_OFFSET_Y;
+  return Math.min(
+    UNIT_OVERLAY_OFFSET_Y_MAX,
+    Math.max(UNIT_OVERLAY_OFFSET_Y_MIN, Math.round(n)),
+  );
+};
+
+/** 「单位」左右平移规整：同 normalizePostscriptOffsetX，默认 0、可负、夹到 ±600。 */
+export const normalizeUnitOverlayOffsetX = (raw: unknown): number => {
+  if (typeof raw === 'string' && raw.trim() === '') return UNIT_OVERLAY_OFFSET_X;
+  const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(n)) return UNIT_OVERLAY_OFFSET_X;
+  return Math.min(
+    UNIT_OVERLAY_OFFSET_X_MAX,
+    Math.max(UNIT_OVERLAY_OFFSET_X_MIN, Math.round(n)),
+  );
+};
+
+/** 「单位」字号规整：复用标题 / 附言的 normalizeFontSize，默认 22。 */
+export const normalizeUnitOverlayFontSize = (raw: unknown): number =>
+  normalizeFontSize(raw, UNIT_OVERLAY_BASE_FONT);
 
 /**
  * 附言三行**保留空行槽位**：normalizePostscript 会过滤空行、把后面的行往前
@@ -499,6 +598,34 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
   const totalHeight =
     bandHeight + (postscriptHeight ? postscriptGap + postscriptHeight : 0);
 
+  // 片头「单位」：留空 → null，预览与成片都不画。几何只在这里算一次：
+  // topFromBand 相对条带顶（成片 header 的 top 就是条带顶，预览用 bandTop + 它），
+  // right 是右对齐锚点的画布 x。附言全空时从条带底起算，与 totalHeight 同口径。
+  const unitText = normalizeUnitOverlayText(input.unitOverlay);
+  const unitOffsetX = normalizeUnitOverlayOffsetX(input.unitOverlayOffsetX);
+  const unitOffsetY = normalizeUnitOverlayOffsetY(input.unitOverlayOffsetY);
+  const unitFontSize = resolveUserFontSize(
+    unitText,
+    normalizeUnitOverlayFontSize(input.unitOverlayFontSize),
+    UNIT_OVERLAY_BASE_FONT,
+    TITLE_CANVAS_WIDTH - 2 * POSTSCRIPT_SIDE_PADDING,
+  );
+  const unitOverlay: ResolvedUnitOverlay | null = unitText
+    ? {
+        text: unitText,
+        fontSize: unitFontSize,
+        lineHeight: Math.round(unitFontSize * POSTSCRIPT_LINE_HEIGHT_RATIO),
+        color: TITLE_COLORS.postscript,
+        fontFamily: TITLE_FONT_FAMILY,
+        halo: TITLE_COLORS.postscriptHalo,
+        haloWidth: POSTSCRIPT_HALO_WIDTH,
+        offsetX: unitOffsetX,
+        offsetY: unitOffsetY,
+        topFromBand: totalHeight + unitOffsetY,
+        right: TITLE_CANVAS_WIDTH - POSTSCRIPT_SIDE_PADDING + unitOffsetX,
+      }
+    : null;
+
   return {
     lines,
     bandWidth: TITLE_CANVAS_WIDTH,
@@ -510,6 +637,7 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
     postscriptGap,
     postscriptOffsetX,
     totalHeight,
+    unitOverlay,
     subColor,
   };
 };

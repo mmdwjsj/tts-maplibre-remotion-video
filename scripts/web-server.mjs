@@ -1113,6 +1113,12 @@ const server = http.createServer(async (req, res) => {
             postscriptOffsetX: body.postscriptOffsetX,
             titleFontSizes: body.titleFontSizes,
             postscriptFontSizes: body.postscriptFontSizes,
+            // 片头「单位」：预览 / 成片 / 时间轴回查同一组输入，规整后写进
+            // titleLayout.unitOverlay（留空为 null，预览与成片都不画）。
+            unitOverlay: body.unitOverlay,
+            unitOverlayFontSize: body.unitOverlayFontSize,
+            unitOverlayOffsetX: body.unitOverlayOffsetX,
+            unitOverlayOffsetY: body.unitOverlayOffsetY,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1408,6 +1414,12 @@ const server = http.createServer(async (req, res) => {
             postscriptOffsetX: body.postscriptOffsetX,
             titleFontSizes: body.titleFontSizes,
             postscriptFontSizes: body.postscriptFontSizes,
+            // 片头「单位」：预览 / 成片 / 时间轴回查同一组输入，规整后写进
+            // titleLayout.unitOverlay（留空为 null，预览与成片都不画）。
+            unitOverlay: body.unitOverlay,
+            unitOverlayFontSize: body.unitOverlayFontSize,
+            unitOverlayOffsetX: body.unitOverlayOffsetX,
+            unitOverlayOffsetY: body.unitOverlayOffsetY,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1673,6 +1685,20 @@ const server = http.createServer(async (req, res) => {
         postscriptFontSizes: titleLayoutModule
           ? titleLayoutModule.normalizePostscriptFontSizes(body.postscriptFontSizes)
           : undefined,
+        // 片头「单位」：回查这次成片实际用的文案 / 字号 / 两个平移值。
+        // 留空时 normalizeUnitOverlayText 得空串，成片与没有这一栏时一致。
+        unitOverlay: titleLayoutModule
+          ? titleLayoutModule.normalizeUnitOverlayText(body.unitOverlay)
+          : undefined,
+        unitOverlayFontSize: titleLayoutModule
+          ? titleLayoutModule.normalizeUnitOverlayFontSize(body.unitOverlayFontSize)
+          : undefined,
+        unitOverlayOffsetX: titleLayoutModule
+          ? titleLayoutModule.normalizeUnitOverlayOffsetX(body.unitOverlayOffsetX)
+          : undefined,
+        unitOverlayOffsetY: titleLayoutModule
+          ? titleLayoutModule.normalizeUnitOverlayOffsetY(body.unitOverlayOffsetY)
+          : undefined,
         outputName,
         fps,
         width,
@@ -1835,6 +1861,20 @@ const server = http.createServer(async (req, res) => {
             : undefined,
           postscriptFontSizes: titleLayoutModule
             ? titleLayoutModule.normalizePostscriptFontSizes(body.postscriptFontSizes)
+            : undefined,
+          // 片头「单位」：与预览同一份输入，渲染端 resolveTitleLayout 规整成
+          // unitOverlay；留空 → 空串 → 不画，成片逐帧不变。
+          unitOverlay: titleLayoutModule
+            ? titleLayoutModule.normalizeUnitOverlayText(body.unitOverlay)
+            : undefined,
+          unitOverlayFontSize: titleLayoutModule
+            ? titleLayoutModule.normalizeUnitOverlayFontSize(body.unitOverlayFontSize)
+            : undefined,
+          unitOverlayOffsetX: titleLayoutModule
+            ? titleLayoutModule.normalizeUnitOverlayOffsetX(body.unitOverlayOffsetX)
+            : undefined,
+          unitOverlayOffsetY: titleLayoutModule
+            ? titleLayoutModule.normalizeUnitOverlayOffsetY(body.unitOverlayOffsetY)
             : undefined,
           // 读数字号倍率：渲染端 resolveLabelLayout 按它把整套标尺等比放大。
           labelScale,

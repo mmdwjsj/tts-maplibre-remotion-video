@@ -95,6 +95,22 @@ export type ProjectData = {
    * POSTSCRIPT_BASE_FONT。空行不占位，但字号仍按原始行号对应。
    */
   postscriptFontSizes?: (number | string)[];
+  /**
+   * 片头「单位」（2026-12-06）：「3 / 视频与 TTS 设置」里「输出文件名」上方
+   * 新增的一栏，成片上是**附言下方蓝色海洋区域里独立的一行文字**（如
+   * 「单位：人」）。留空 / 纯空白则不显示；显示时机与标题、附言完全一致
+   * （开场出现、运镜到排名府时淡出、片尾不回来）。
+   *
+   * ⚠️ 它和下面的 `unit`（读数里每个府自己的「单位」列兜底值）**不是同一个
+   * 东西**，不要混用：这个只上屏一次，那个跟着每个府的读数走。
+   */
+  unitOverlay?: string;
+  /** 「单位」字体大小（px）；缺省 / 非法回落 22。显式填过则不再自动缩字。 */
+  unitOverlayFontSize?: number | string;
+  /** 「单位」左右平移（px），相对右对齐锚点；正数右移 / 负数左移，缺省 0。 */
+  unitOverlayOffsetX?: number | string;
+  /** 「单位」上下平移（px），相对附言最后一行底部；缺省 250，可填负数。 */
+  unitOverlayOffsetY?: number | string;
   unit?: string;
   locale: 'en' | 'th' | 'zh';
   rankings: RankingDatum[];

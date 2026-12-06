@@ -1552,6 +1552,34 @@
           </div>
         </div>
 
+        <!-- 单位（2026-12-06）：片头卡片上独立的一行文字，默认留空不显示。
+             有值时落在附言最后一行下方 250px 的蓝色海洋区域，右对齐、沿用附言
+             的深蓝字 + 白色细描边；显示时机与视频标题 / 附言完全一致（开场出现、
+             运镜到排名府时消失、片尾不回来）。右侧数字框调字号，「左右平移」
+             /「上下平移」两个框调位置，预览与成片同源。
+             ⚠️ 与「1 / 排名数据」里每个府读数自带的「单位」列无关。 -->
+        <div class="field title-field">
+          <label>单位 <span class="label-note">（可空，为空不显示；默认在附言下方 250px 的蓝色海洋区域，仅开场显示）</span></label>
+          <div class="postscript-row">
+            <div class="postscript-lines">
+              <div class="line-with-size">
+                <input id="unitOverlay" data-title-input placeholder="单位（可空，如：单位：人）" value="" />
+                <input id="unitOverlayFontSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="37" title="单位的字体大小（px）" aria-label="单位的字体大小" />
+              </div>
+            </div>
+            <div class="postscript-gap-field">
+              <label for="unitOverlayOffsetX">左右平移（px）</label>
+              <input id="unitOverlayOffsetX" data-title-input type="number" min="-600" max="600" step="1" value="-50" />
+              <div class="hint">正数右移 / 负数左移，默认 0</div>
+            </div>
+            <div class="postscript-offset-field">
+              <label for="unitOverlayOffsetY">上下平移（px）</label>
+              <input id="unitOverlayOffsetY" data-title-input type="number" min="-1200" max="1200" step="1" value="250" />
+              <div class="hint">相对附言底部，默认 250</div>
+            </div>
+          </div>
+        </div>
+
         <div class="field">
           <label for="outputName">输出文件名</label>
           <input id="outputName" value="thai-rank" />
@@ -1570,7 +1598,7 @@
             id="closing"
             rows="2"
             placeholder="留空则片尾不加结束语，成片与原来完全一致"
-          ></textarea>
+          >คลิปหน้าอยากดูหัวข้ออะไร คอมเมนต์บอกกันได้เลย</textarea>
           <div class="hint">
             填写后：最后一句排名念完 → 空一拍 → 全部府一起展示 → 念结束语。
           </div>
@@ -2666,6 +2694,12 @@
       ps3Size: "22",
       // 读数字号倍率：2 = 放大一倍（整套标尺等比放大），1 = 原始大小。
       labelScale: "2",
+      // 片头「单位」：默认留空（成片与没有这一栏时逐帧一致）；有值时字号 22、
+      // 左右平移 0（与附言右对齐）、上下平移 250（附言下方蓝色海洋区域）。
+      unitText: "",
+      unitFontSize: "22",
+      unitOffsetX: "0",
+      unitOffsetY: "250",
     };
     const TITLE_INPUT_IDS = {
       head: "#titleHead",
@@ -2685,6 +2719,10 @@
       ps2Size: "#postscript2Size",
       ps3Size: "#postscript3Size",
       labelScale: "#labelScale",
+      unitText: "#unitOverlay",
+      unitFontSize: "#unitOverlayFontSize",
+      unitOffsetX: "#unitOverlayOffsetX",
+      unitOffsetY: "#unitOverlayOffsetY",
     };
     let titleSettings = (() => {
       const out = { ...TITLE_SETTINGS_DEFAULTS };
@@ -2743,6 +2781,12 @@
       // 读数字号倍率：整套标尺等比放大，默认 2 = 放大一倍；服务端规整后
       // 同时作用于预览读数、安全区审计与成片渲染。
       labelScale: $("#labelScale").value,
+      // 片头「单位」：文案留空则不画；字号 / 左右平移 / 上下平移由服务端
+      // resolveTitleLayout 规整后，预览、成片与时间轴回查同读一份。
+      unitOverlay: $("#unitOverlay").value,
+      unitOverlayFontSize: $("#unitOverlayFontSize").value,
+      unitOverlayOffsetX: $("#unitOverlayOffsetX").value,
+      unitOverlayOffsetY: $("#unitOverlayOffsetY").value,
       // 兼容：timeline.title / 旧 props 的单标题回退用核心行。
       title: $("#titleCore").value.trim(),
     });
@@ -3073,13 +3117,20 @@
       };
 
       /**
-       * 标题三行 + 可调透明度白条带 + 附言三行：完全照服务端下发的 titleLayout 画，
-       * 数值来自共享模块 titleLayout.ts，所以网页预览与 MP4 是同一份版面。
-       * 坐标系 = viewport.stage（1080×1920 design canvas），条带通栏。
-       * 行基线取「行盒中心 + 字号×0.35」，与共享模块的视觉中心口径一致。
+       * 标题三行 + 可调透明度白条带 + 附言三行 + 片头「单位」：完全照服务端
+       * 下发的 titleLayout 画，数值来自共享模块 titleLayout.ts，所以网页预览
+       * 与 MP4 是同一份版面。坐标系 = viewport.stage（1080×1920 design
+       * canvas），条带通栏。行基线取「行盒中心 + 字号×0.35」，与共享模块的
+       * 视觉中心口径一致。单位块用 layout.unitOverlay.topFromBand / right，
+       * 与成片 header 内的绝对定位同源；留空则不画。
        */
       const titleSvg = (layout, preview, centerY) => {
-        if (!layout || !preview || !(Number(layout.totalHeight) > 0)) return "";
+        if (!layout || !preview) return "";
+        // 只有「单位」有值、标题三行与附言全空时 totalHeight 会是 0，
+        // 不能因此把整层丢掉 —— 那一行文字仍要画出来（成片同理）。
+        const hasHeader = Number(layout.totalHeight) > 0;
+        const hasUnit = Boolean(layout.unitOverlay && layout.unitOverlay.text);
+        if (!hasHeader && !hasUnit) return "";
         const W = Number(preview.canvasWidth) || 1080;
         const bandH = Number(layout.bandHeight) || 0;
         const bandTop = centerY - bandH / 2;
@@ -3132,6 +3183,30 @@
           );
           psTop += lh;
         });
+        // 片头「单位」：完全照服务端下发的 layout.unitOverlay 画。位置用
+        // topFromBand（相对条带顶，成片 header 的 top 就是条带顶）+ right
+        // （右对齐锚点 x，已含左右平移），字号 / 颜色 / halo 也都来自共享模块，
+        // 所以预览与 MP4 逐像素同源。留空时 unitOverlay 为 null，这里跳过。
+        const unit = layout.unitOverlay;
+        if (unit && unit.text) {
+          const uFs = Number(unit.fontSize) || 22;
+          const uLh = Number(unit.lineHeight) || 0;
+          const uY =
+            bandTop +
+            (Number(unit.topFromBand) || 0) +
+            uLh / 2 +
+            uFs * 0.35;
+          parts.push(
+            `<text x="${Number(unit.right) || W}" y="${uY}" text-anchor="end"` +
+              ` font-size="${uFs}" font-weight="700"` +
+              ` font-family="${escapeHtml(String(unit.fontFamily || "Kanit, sans-serif"))}"` +
+              ` fill="${escapeHtml(String(unit.color || "#123B67"))}"` +
+              ` stroke="${escapeHtml(String(unit.halo || "#ffffff"))}"` +
+              ` stroke-width="${Number(unit.haloWidth) || 3}"` +
+              ` stroke-linejoin="round" paint-order="stroke">` +
+              `${escapeHtml(String(unit.text))}</text>`,
+          );
+        }
         return `<g class="title-layer" pointer-events="none">${parts.join("")}</g>`;
       };
 
@@ -3239,7 +3314,8 @@
             ...quadState(),
             // 显示列：预览读数按这组开关画，成片用同一份。
             displayColumns: displayColumnsState(),
-            // 标题三行 + 附言三行 + 与标题间距：预览按服务端算出的版面画。
+            // 标题三行 + 附言三行 + 片头「单位」+ 与标题间距：预览按服务端
+            // 算出的同一份版面画（含单位块的位移与字号）。
             ...titleState(),
             // 预览图里拖出来的读数偏移：审计按这份实际版面检查重叠。
             labelOffsets,
