@@ -500,7 +500,8 @@ const rankingLabelsPayload = (
       const lineText = labelPlacementModule
         ? labelPlacementModule.buildLabelText({ ...row, unit: unitText }, columns, "")
         : {
-            rank: `NO.${String(row.rank).padStart(2, "0")}`,
+            // 与共享模块 formatRankLabel 同口径：去掉 NO 前缀，只留两位编号。
+            rank: String(row.rank).padStart(2, "0"),
             provinceEn: String(row.provinceEn ?? ""),
             provinceTh: String(row.provinceTh ?? ""),
             value: `${valueText}${unitText ? ` ${unitText}` : ""}`.trim(),
@@ -1186,7 +1187,7 @@ const server = http.createServer(async (req, res) => {
         ),
         // 4 分运镜的编辑视图画的是「整张全图」，上面的 `labels` 是按推近取景
         // 排的，直接画会跑到画面外。这里按开场全图投影重新落位一份，让四分区
-        // 预览也能看到每个排名府的 NO. / 府名 / 数值（成片读数仍用 `labels`）。
+        // 预览也能看到每个排名府的编号 / 府名 / 数值（成片读数仍用 `labels`）。
         countryLabels:
           quad && quad.cameraMode === "quad"
             ? rankingLabelsPayload(

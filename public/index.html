@@ -1354,7 +1354,7 @@
 
         <button id="sample" type="button">加载示例</button>
 
-        <!-- 显示列：读数除固定的 NO.xx 外还要画哪几行。勾选状态同时进预览
+        <!-- 显示列：读数除固定的两位排名编号外还要画哪几行。勾选状态同时进预览
              请求与生成请求，预览与成片永远看同一份行序列。 -->
         <div class="column-picker" id="displayColumnPicker">
           <button
@@ -1589,8 +1589,8 @@
             </div>
             <div class="postscript-offset-field">
               <label for="unitOverlayOffsetY">上下平移（px）</label>
-              <input id="unitOverlayOffsetY" data-title-input type="number" min="-1200" max="1200" step="1" value="150" />
-              <div class="hint">相对附言底部，默认 150</div>
+              <input id="unitOverlayOffsetY" data-title-input type="number" min="-1200" max="1200" step="1" value="65" />
+              <div class="hint">相对附言底部，默认 65</div>
             </div>
           </div>
         </div>
@@ -1665,7 +1665,7 @@
               min="0"
               max="20"
               step="0.5"
-              value=""
+              value="0.5"
               placeholder="自动（按府数）"
             />
           </div>
@@ -2634,7 +2634,7 @@
     };
 
     /* ------------------------------------------------------------------ *
-     * 显示列：四个复选框决定读数画哪几行（NO.xx 排名编号固定不动）。
+     * 显示列：四个复选框决定读数画哪几行（两位排名编号固定不动）。
      * 默认 = 泰文名 / 数值 / 单位，也就是改动前的三行版面。
      * ------------------------------------------------------------------ */
     const DISPLAY_COLUMNS_KEY = "thailand-ranking.display-columns.v1";
@@ -3057,7 +3057,7 @@
         })
         .join("");
 
-      // 排名读数：按「显示列」决定的若干行（默认 NO. / 泰文府名 / 数值）
+      // 排名读数：按「显示列」决定的若干行（默认两位编号 / 泰文府名 / 数值）
       // 画在府上，和服务端落位、字号、行距完全同源 —— 矩形来自 `placeLabel`，
       // 每行的 dy / size 来自服务端下发的 `text.lines`，所以网页上看到的
       // 版面就是 MP4 里的版面。

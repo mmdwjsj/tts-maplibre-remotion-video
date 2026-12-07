@@ -9,6 +9,7 @@ import {
   LABEL_HALO,
   applyLabelOffset,
   buildLabelText,
+  formatRankLabel,
   normalizeLabelOffsetMap,
   placeLabel,
   resolveLabelLayout,
@@ -77,9 +78,10 @@ const HALO = {
 /**
  * Baselines and font sizes come straight from `labelPlacement` — the same module
  * the server-side audit and the web preview read, so the three never drift apart.
- * The first line reads `NO.02` (it used to read a "rank" word + number).
+ * 第一行是两位排名编号（2026-12-07 起去掉英文 NO 与点号前缀），委托共享函数
+ * formatRankLabel，与 buildLabelText / 服务端预览同一份口径；TTS 播报不走这里。
  */
-const rankLabel = (rank: number): string => `NO.${String(rank).padStart(2, '0')}`;
+const rankLabel = (rank: number): string => formatRankLabel(rank);
 
 export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active, revealStart, allAt, framing}) => {
   const frame = useCurrentFrame();
@@ -256,7 +258,7 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
       const lineText = buildLabelText(datum, project.displayColumns, project.unit);
       return <g key={key} opacity={opacity} textAnchor="middle">
         {labelLayout.lines.map((line) => {
-          // 第一行的 NO.xx 与预览端 `buildLabelText` 同口径；保留本函数让
+          // 第一行的两位编号与预览端 `buildLabelText` 同口径；保留本函数让
           // 渲染端仍自带这份文案，不依赖服务端下发的文本内容。
           const value = line.key === 'rank' ? rankLabel(datum.rank) : lineText[line.key];
           if (!value) return null;

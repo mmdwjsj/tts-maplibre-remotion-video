@@ -46,6 +46,7 @@ import {
   LABEL_SCALE_MAX,
   applyLabelOffset,
   buildLabelText,
+  formatRankLabel,
   VALUE_MAX_FRACTION_DIGITS,
   formatRankingValue,
   labelFitsBounds,
@@ -1296,7 +1297,7 @@ test('配色：10 档色相互不相同，冠亚军为强调橙，第 3~10 名�
 });
 
 /* -------------------------------------------------------------------------- *
- * 排版与文案：预览与成片共用一份标尺，第一行是 NO.
+ * 排版与文案：预览与成片共用一份标尺，第一行是两位编号。
  * -------------------------------------------------------------------------- */
 
 test('排版：府名行的中心由基线反推，与字号标尺同源', () => {
@@ -1316,22 +1317,43 @@ test('排版：府名行的中心由基线反推，与字号标尺同源', () =>
   );
 });
 
-test('文案：渲染端与预览都用 NO.xx，不再出现 RANK 前缀', () => {
+test('文案：显示侧去掉 NO 前缀只留两位编号，播报侧仍是 Rank N:', () => {
   const mapSource = fs.readFileSync(
     path.join(root, 'src', 'video', 'components', 'ThailandMap.tsx'),
     'utf8',
   );
   const serverSource = fs.readFileSync(path.join(root, 'scripts', 'web-server.mjs'), 'utf8');
+  const labelSource = fs.readFileSync(
+    path.join(root, 'src', 'video', 'layout', 'labelPlacement.ts'), 'utf8',
+  );
+  const narrationSource = fs.readFileSync(
+    path.join(root, 'src', 'timeline', 'narration.ts'), 'utf8',
+  );
   for (const [name, source] of [
     ['ThailandMap', mapSource],
     ['web-server', serverSource],
+    ['labelPlacement', labelSource],
   ]) {
-    assert.ok(source.includes('NO.'), `${name} 应输出 NO. 前缀`);
+    assert.ok(
+      !/NO\./.test(source),
+      `${name} 显示文案不应再带英文 NO 与点号前缀`,
+    );
     assert.ok(
       !/["'`]RANK /.test(source),
       `${name} 里不应再有写死的 "RANK " 文本`,
     );
   }
+  // 共享函数给出两位数字：3 → '03'、10 → '10'，三处显示同源。
+  assert.equal(formatRankLabel(3), '03');
+  assert.equal(formatRankLabel(10), '10');
+  assert.equal(
+    buildLabelText({rank: 3, value: 1}, {value: true, unit: false}).rank,
+    '03',
+  );
+  // 播报链路是独立文案，仍是原来的 `Rank N:`，且完全没有显示侧的编号前缀。
+  // narration.test.mjs 另有运行时断言（'Rank 3: ร้อยเอ็ด, 5,600'）兜底。
+  assert.ok(narrationSource.includes('Rank ${ranking.rank}: '));
+  assert.ok(!/NO\./.test(narrationSource));
   // 字号不许在组件里手写：只能引用共享标尺。
   assert.ok(
     !/fontSize="\d+"/.test(mapSource),
@@ -1563,7 +1585,7 @@ test('显示列：默认三列 = 历史三行版面（基线 / 字号 / 块高�
   });
 });
 
-test('显示列：全勾 = 四行，顺序 NO.xx / 英文名 / 泰文名 / 数值+单位', () => {
+test('显示列：全勾 = 四行，顺序 两位编号 / 英文名 / 泰文名 / 数值+单位', () => {
   const layout = resolveLabelLayout({
     provinceTh: true, provinceEn: true, value: true, unit: true,
   });
@@ -1634,7 +1656,7 @@ test('显示列：数值 / 单位独立生效，第四行按勾选拼接', () =>
     '1,234',
   );
   const text = buildLabelText(row, {value: true, unit: true}, '项目单位');
-  assert.equal(text.rank, 'NO.03');
+  assert.equal(text.rank, '03');
   assert.equal(text.provinceEn, 'Bangkok');
   assert.equal(text.provinceTh, 'กรุงเทพมหานคร');
 });

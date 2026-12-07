@@ -2,7 +2,7 @@
  * 排名标签的落位算法。
  *
  * 2026-11-08：标签是不带卡片的纯文字，压在排名府身上；默认三行
- * （NO. / 泰文府名 / 数值）。2026-12-01 起「显示列」可追加英文名成第四行、
+ * （两位编号 / 泰文府名 / 数值）。2026-12-01 起「显示列」可追加英文名成第四行、
  * 也可取消任意可选行，行序列与文字块尺寸由 `resolveLabelLayout` 统一给出。
  * 唯一的定位铁律是：**名字那一行的视觉中心 = 府的中心**（加显示列之前的
  * 老逻辑：默认三行即「第二行泰文府名的视觉中心 = 府中心」）。显示列是多选、
@@ -52,7 +52,7 @@ export type LabelRect = {x0: number; y0: number; x1: number; y1: number};
  * 组数字），所以预览和成片不会出现「字号不一样」「行距不一样」。
  * -------------------------------------------------------------------------- */
 
-/** 字号：NO. 行 / 泰文府名行 / 英文名行 / 数值行。 */
+/** 字号：编号行 / 泰文府名行 / 英文名行 / 数值行。 */
 export const LABEL_FONT_SIZE = {rank: 18, name: 27, english: 20, value: 20} as const;
 /** 默认三行基线（相对文字块顶部）：行间距按**字形空隙**调，不是按基线等差。 */
 export const LABEL_BASELINE = {rank: 26, name: 57, value: 84} as const;
@@ -428,7 +428,7 @@ export const applyLabelOffset = (
 /* -------------------------------------------------------------------------- *
  * 显示列（1 / 排名数据 · 工具条）
  *
- * 读数最多四行：NO.xx（排名编号，永远在）/ 英文名 / 泰文名 / 数值+单位。
+ * 读数最多四行：两位编号（排名编号，永远在）/ 英文名 / 泰文名 / 数值+单位。
  * 四个开关在 `normalizeDisplayColumns` 里规整，`resolveLabelLayout` 给出真正
  * 要画的行与文字块高度，`buildLabelText` 给出每行文本 —— 渲染端、服务端预览
  * 与安全区审计都调这三份纯函数，所以「预览看到的」和「MP4 里的」一字不差。
@@ -668,6 +668,16 @@ export type LabelTextRow = {
   unit?: string;
 };
 
+/**
+ * 读数第 1 行的排名编号（2026-12-07：去掉英文 NO 与随后的点号，只留两位数字）。
+ *
+ * ⚠️ 只作用于**画面显示**。TTS 播报文案在 `src/timeline/narration.ts` 里是
+ * 独立的 `Rank ${rank}: ...`，不读这里，所以去掉前缀不影响「原来怎么播的」。
+ * 渲染端、服务端预览与网页预览共用这一份，避免三处各写一遍。
+ */
+export const formatRankLabel = (rank: unknown): string =>
+  String(rank).padStart(2, "0");
+
 /** 与渲染端 / 预览端同一口径拼出每行文本。 */
 export const buildLabelText = (
   row: LabelTextRow,
@@ -681,7 +691,7 @@ export const buildLabelText = (
   if (c.value) pieces.push(String(valueText));
   if (c.unit && unitText) pieces.push(unitText);
   return {
-    rank: `NO.${String(row.rank).padStart(2, "0")}`,
+    rank: formatRankLabel(row.rank),
     provinceEn: String(row.provinceEn ?? "").trim(),
     provinceTh: String(row.provinceTh ?? "").trim(),
     value: pieces.join(" ").trim(),

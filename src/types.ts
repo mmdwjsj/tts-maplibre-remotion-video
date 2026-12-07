@@ -175,7 +175,7 @@ export type ProjectData = {
    */
   cameraMode?: 'whole' | 'quad';
   /**
-   * 显示列：读数里除固定 `NO.xx` 外还要画哪几行。网页「1 / 排名数据」
+   * 显示列：读数里除固定的两位排名编号外还要画哪几行。网页「1 / 排名数据」
    * 工具条的四个复选框直送这里，渲染端与 `/api/framing/preview` 都用
    * `resolveLabelLayout` 规整，预览与成片同源。缺省 = 泰文名 / 数值 / 单位，
    * 即改动前的三行版面（逐帧不变）。
