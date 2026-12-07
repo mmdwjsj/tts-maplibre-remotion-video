@@ -19,9 +19,13 @@ import {
   normalizeUnitOverlayOffsetX,
   normalizeUnitOverlayOffsetY,
   normalizeUnitOverlayFontSize,
+  normalizeUnitOverlayWrap,
+  splitUnitOverlayLines,
+  estimateTextEm,
   UNIT_OVERLAY_OFFSET_X,
   UNIT_OVERLAY_OFFSET_Y,
   UNIT_OVERLAY_BASE_FONT,
+  UNIT_OVERLAY_WRAP_DEFAULT,
   TITLE_CANVAS_WIDTH,
   POSTSCRIPT_SIDE_PADDING,
   TITLE_COLORS,
@@ -135,10 +139,107 @@ test('附言全空时单位从条带底起算（间距不计入），仍能独�
   assert.equal(layout.unitOverlay.topFromBand, UNIT_OVERLAY_OFFSET_Y);
 });
 
+test('换行开关规整：只有 wrap 才换行，缺省 / 非法回落 nowrap', () => {
+  assert.equal(normalizeUnitOverlayWrap(undefined), UNIT_OVERLAY_WRAP_DEFAULT);
+  assert.equal(normalizeUnitOverlayWrap('nowrap'), 'nowrap');
+  assert.equal(normalizeUnitOverlayWrap('wrap'), 'wrap');
+  assert.equal(normalizeUnitOverlayWrap(true), 'wrap');
+  for (const bad of ['', 'Wrap', 'WRAP', 'abc', 1, 0, null, {}, []]) {
+    assert.equal(normalizeUnitOverlayWrap(bad), 'nowrap', `bad=${String(bad)}`);
+  }
+});
+
+test('切分：/、全角／、中英文冒号、一个或多个空白都是分隔符，切掉不显示', () => {
+  const text = '单位：人 / 数据来源：NSO';
+  assert.deepEqual(splitUnitOverlayLines(text, 'wrap'), [
+    '单位', '人', '数据来源', 'NSO',
+  ]);
+  assert.deepEqual(splitUnitOverlayLines('单位:人／数据来源:NSO', 'wrap'), [
+    '单位', '人', '数据来源', 'NSO',
+  ]);
+  assert.deepEqual(splitUnitOverlayLines('单位   人\u3000数据来源', 'wrap'), [
+    '单位', '人', '数据来源',
+  ]);
+  // 连续多个混合分隔符合并成一个，不产生空行。
+  assert.deepEqual(splitUnitOverlayLines('单位：：///  人', 'wrap'), ['单位', '人']);
+  assert.deepEqual(splitUnitOverlayLines('单位：人', 'wrap'), ['单位', '人']);
+  // 不换行：整段原文就是一行，分隔符原样显示。
+  assert.deepEqual(splitUnitOverlayLines(text, 'nowrap'), [text]);
+  assert.deepEqual(splitUnitOverlayLines('', 'wrap'), []);
+  assert.deepEqual(splitUnitOverlayLines('/// ：：   ', 'wrap'), []);
+});
+
+test('换行：多行右对齐，所有行右端贴 right，字号统一由最长行决定', () => {
+  const text = '单位：人 / 数据来源：NSO';
+  const layout = resolveTitleLayout({
+    ...BASE, unitOverlay: text, unitOverlayWrap: 'wrap',
+  });
+  const u = layout.unitOverlay;
+  assert.ok(u);
+  assert.equal(u.wrap, 'wrap');
+  assert.deepEqual(u.lines, ['单位', '人', '数据来源', 'NSO']);
+  assert.equal(u.text, text);
+  // 2026-12-06 第三轮：换行也改回右对齐，与不换行同一口径。
+  assert.equal(u.textAnchor, 'end');
+  assert.equal(u.anchorX, u.right);
+  assert.equal(u.fontSize, UNIT_OVERLAY_BASE_FONT);
+  assert.equal(u.blockHeight, u.lineHeight * u.lines.length);
+  const longest = u.lines.reduce(
+    (a, b) => (estimateTextEm(b) > estimateTextEm(a) ? b : a), '',
+  );
+  assert.equal(u.blockWidth, estimateTextEm(longest) * u.fontSize);
+  assert.equal(u.topFromBand, layout.totalHeight + UNIT_OVERLAY_OFFSET_Y);
+  // 「左右平移」仍作用于整块：right 与落笔锚点一起移动。
+  const moved = resolveTitleLayout({
+    ...BASE, unitOverlay: text, unitOverlayWrap: 'wrap',
+    unitOverlayOffsetX: '-100',
+  }).unitOverlay;
+  assert.equal(moved.right, u.right - 100);
+  assert.equal(moved.anchorX, u.anchorX - 100);
+  // 显式字号不被自动缩字压回，多行字号仍统一。
+  const forced = resolveTitleLayout({
+    ...BASE, unitOverlay: text, unitOverlayWrap: 'wrap',
+    unitOverlayFontSize: '48',
+  }).unitOverlay;
+  assert.equal(forced.fontSize, 48);
+  assert.equal(forced.blockWidth, estimateTextEm(longest) * 48);
+});
+
+test('不换行分支：仍是单行右对齐，与 2026-12-06 第一轮逐帧一致', () => {
+  const text = '单位：人 / 数据来源：NSO';
+  const u = resolveTitleLayout({...BASE, unitOverlay: text}).unitOverlay;
+  assert.ok(u);
+  assert.equal(u.wrap, 'nowrap');
+  assert.deepEqual(u.lines, [text]);
+  assert.equal(u.text, text);
+  assert.equal(u.textAnchor, 'end');
+  assert.equal(u.anchorX, u.right);
+  assert.equal(u.blockHeight, u.lineHeight);
+  assert.equal(u.blockWidth, 0);
+  assert.equal(u.right, TITLE_CANVAS_WIDTH - POSTSCRIPT_SIDE_PADDING);
+  assert.equal(
+    u.topFromBand,
+    resolveTitleLayout(BASE).totalHeight + UNIT_OVERLAY_OFFSET_Y,
+  );
+});
+
+test('文本全是分隔符时切不出行，整块不显示', () => {
+  assert.equal(
+    resolveTitleLayout({
+      ...BASE, unitOverlay: '/// ：：   ', unitOverlayWrap: 'wrap',
+    }).unitOverlay,
+    null,
+  );
+});
+
 test('静态同源断言：预览 / 成片 / 服务端 / 类型都接同一份 unitOverlay', () => {
   const render = read('src/video/ThailandRankingVideo.tsx');
   assert.ok(render.includes('project.unitOverlay'));
-  assert.ok(render.includes('titleLayout.unitOverlay.topFromBand'));
+  assert.ok(render.includes('project.unitOverlayWrap'));
+  assert.ok(render.includes('unit.topFromBand'));
+  assert.ok(render.includes('unit.wrap === "wrap"'));
+  assert.ok(render.includes('unit.blockHeight'));
+  assert.ok(render.includes('unit.lines.map'));
   assert.ok(render.includes('opacity: intro * titleOpacity'));
   assert.ok(
     render.includes('titleLayout.totalHeight > 0 || titleLayout.unitOverlay'),
@@ -147,19 +248,26 @@ test('静态同源断言：预览 / 成片 / 服务端 / 类型都接同一份 u
 
   const page = read('public/index.html');
   assert.ok(page.includes('id="unitOverlay"'));
+  assert.ok(page.includes('id="unitOverlayWrap"'));
   assert.ok(page.includes('id="unitOverlayOffsetY"'));
   assert.ok(page.includes('unit.topFromBand'));
-  assert.ok(page.includes('unit.right'));
+  assert.ok(page.includes('unit.textAnchor === "start"'));
+  assert.ok(page.includes('unit.anchorX'));
+  assert.ok(page.includes('unit.lines.forEach'));
   assert.ok(page.includes('hasUnit'));
+  assert.ok(page.includes('unitOverlayWrap: $("#unitOverlayWrap").value'));
   assert.ok(page.includes('unitOverlayOffsetY: $("#unitOverlayOffsetY").value'));
 
   const server = read('scripts/web-server.mjs');
   assert.ok(server.includes('unitOverlay: body.unitOverlay'));
+  assert.ok(server.includes('unitOverlayWrap: body.unitOverlayWrap'));
   assert.ok(server.includes('normalizeUnitOverlayText(body.unitOverlay)'));
+  assert.ok(server.includes('normalizeUnitOverlayWrap(body.unitOverlayWrap)'));
   assert.ok(server.includes('normalizeUnitOverlayOffsetY(body.unitOverlayOffsetY)'));
   assert.ok(server.includes('unitOverlayOffsetY: titleLayoutModule'));
 
   const types = read('src/types.ts');
   assert.ok(types.includes('unitOverlay?: string'));
+  assert.ok(types.includes('unitOverlayWrap?:'));
   assert.ok(types.includes('unitOverlayOffsetY?: number | string'));
 });

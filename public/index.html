@@ -379,6 +379,14 @@
       margin: 0;
       text-align: center;
     }
+    /* 「单位」换行下拉：紧跟文本框右侧，固定窄宽，与字号框并排。 */
+    .title-field .line-with-size > .wrap-select {
+      flex: 0 0 92px;
+      width: 92px;
+      margin: 0;
+      padding: 2px 4px;
+      box-sizing: border-box;
+    }
     /* 右侧两个并排的数字框：「与标题间隔距离」+「附言整体平移」。 */
     .title-field .postscript-gap-field,
     .title-field .postscript-offset-field {
@@ -1552,11 +1560,14 @@
           </div>
         </div>
 
-        <!-- 单位（2026-12-06）：片头卡片上独立的一行文字，默认留空不显示。
-             有值时落在附言最后一行下方 250px 的蓝色海洋区域，右对齐、沿用附言
-             的深蓝字 + 白色细描边；显示时机与视频标题 / 附言完全一致（开场出现、
-             运镜到排名府时消失、片尾不回来）。右侧数字框调字号，「左右平移」
-             /「上下平移」两个框调位置，预览与成片同源。
+        <!-- 单位（2026-12-06）：片头卡片上独立的文字，默认留空不显示。
+             有值时落在附言最后一行下方 250px 的蓝色海洋区域、沿用附言的深蓝字
+             + 白色细描边；显示时机与视频标题 / 附言完全一致（开场出现、运镜到
+             排名府时消失、片尾不回来）。文本框右侧下拉「不换行 / 换行」：
+             不换行 = 单行右对齐（默认，逐帧不变）；换行 = 按 / 、中英文冒号、
+             一个或多个空格把内容切成多行、分隔符不显示、每行仍右对齐（右端
+             齐平贴住原来的右对齐位置，视觉位置不变）。再右侧数字框调字号，
+             「左右平移」/「上下平移」两个框调位置，预览与成片同源。
              ⚠️ 与「1 / 排名数据」里每个府读数自带的「单位」列无关。 -->
         <div class="field title-field">
           <label>单位 <span class="label-note">（可空，为空不显示；默认在附言下方 250px 的蓝色海洋区域，仅开场显示）</span></label>
@@ -1564,6 +1575,10 @@
             <div class="postscript-lines">
               <div class="line-with-size">
                 <input id="unitOverlay" data-title-input placeholder="单位（可空，如：单位：人）" value="" />
+                <select id="unitOverlayWrap" class="wrap-select" data-title-input title="换行：按 / 、中英文冒号或空格把内容切成多行并右对齐" aria-label="单位换行方式">
+                  <option value="nowrap">不换行</option>
+                  <option value="wrap">换行</option>
+                </select>
                 <input id="unitOverlayFontSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="37" title="单位的字体大小（px）" aria-label="单位的字体大小" />
               </div>
             </div>
@@ -1574,8 +1589,8 @@
             </div>
             <div class="postscript-offset-field">
               <label for="unitOverlayOffsetY">上下平移（px）</label>
-              <input id="unitOverlayOffsetY" data-title-input type="number" min="-1200" max="1200" step="1" value="250" />
-              <div class="hint">相对附言底部，默认 250</div>
+              <input id="unitOverlayOffsetY" data-title-input type="number" min="-1200" max="1200" step="1" value="150" />
+              <div class="hint">相对附言底部，默认 150</div>
             </div>
           </div>
         </div>
@@ -2700,6 +2715,8 @@
       unitFontSize: "22",
       unitOffsetX: "0",
       unitOffsetY: "250",
+      // 换行下拉默认「不换行」：单行右对齐，与 2026-12-06 第一轮逐帧一致。
+      unitWrap: "nowrap",
     };
     const TITLE_INPUT_IDS = {
       head: "#titleHead",
@@ -2723,6 +2740,7 @@
       unitFontSize: "#unitOverlayFontSize",
       unitOffsetX: "#unitOverlayOffsetX",
       unitOffsetY: "#unitOverlayOffsetY",
+      unitWrap: "#unitOverlayWrap",
     };
     let titleSettings = (() => {
       const out = { ...TITLE_SETTINGS_DEFAULTS };
@@ -2787,6 +2805,8 @@
       unitOverlayFontSize: $("#unitOverlayFontSize").value,
       unitOverlayOffsetX: $("#unitOverlayOffsetX").value,
       unitOverlayOffsetY: $("#unitOverlayOffsetY").value,
+      // 换行下拉：'wrap' 时服务端按分隔符切行、每行仍右对齐，'nowrap' 单行右对齐。
+      unitOverlayWrap: $("#unitOverlayWrap").value,
       // 兼容：timeline.title / 旧 props 的单标题回退用核心行。
       title: $("#titleCore").value.trim(),
     });
@@ -3129,7 +3149,8 @@
         // 只有「单位」有值、标题三行与附言全空时 totalHeight 会是 0，
         // 不能因此把整层丢掉 —— 那一行文字仍要画出来（成片同理）。
         const hasHeader = Number(layout.totalHeight) > 0;
-        const hasUnit = Boolean(layout.unitOverlay && layout.unitOverlay.text);
+        // 服务端只在「有内容可画」时才下发 unitOverlay，非空即要画。
+        const hasUnit = Boolean(layout.unitOverlay);
         if (!hasHeader && !hasUnit) return "";
         const W = Number(preview.canvasWidth) || 1080;
         const bandH = Number(layout.bandHeight) || 0;
@@ -3184,28 +3205,33 @@
           psTop += lh;
         });
         // 片头「单位」：完全照服务端下发的 layout.unitOverlay 画。位置用
-        // topFromBand（相对条带顶，成片 header 的 top 就是条带顶）+ right
-        // （右对齐锚点 x，已含左右平移），字号 / 颜色 / halo 也都来自共享模块，
-        // 所以预览与 MP4 逐像素同源。留空时 unitOverlay 为 null，这里跳过。
+        // topFromBand（相对条带顶，成片 header 的 top 就是条带顶），逐行
+        // 依次往下排 uLh；锚点统一读 anchorX + textAnchor（2026-12-06
+        // 第三轮起单行 / 多行都是 end 右对齐、anchorX === right），字号 /
+        // 颜色 / halo 都来自共享模块，所以预览与 MP4 逐像素同源。
+        // 留空时 unitOverlay 为 null，这里跳过。
         const unit = layout.unitOverlay;
-        if (unit && unit.text) {
+        if (unit && Array.isArray(unit.lines) && unit.lines.length) {
           const uFs = Number(unit.fontSize) || 22;
           const uLh = Number(unit.lineHeight) || 0;
-          const uY =
-            bandTop +
-            (Number(unit.topFromBand) || 0) +
-            uLh / 2 +
-            uFs * 0.35;
-          parts.push(
-            `<text x="${Number(unit.right) || W}" y="${uY}" text-anchor="end"` +
-              ` font-size="${uFs}" font-weight="700"` +
-              ` font-family="${escapeHtml(String(unit.fontFamily || "Kanit, sans-serif"))}"` +
-              ` fill="${escapeHtml(String(unit.color || "#123B67"))}"` +
-              ` stroke="${escapeHtml(String(unit.halo || "#ffffff"))}"` +
-              ` stroke-width="${Number(unit.haloWidth) || 3}"` +
-              ` stroke-linejoin="round" paint-order="stroke">` +
-              `${escapeHtml(String(unit.text))}</text>`,
-          );
+          const uTop = bandTop + (Number(unit.topFromBand) || 0);
+          const uX = Number(unit.anchorX) || Number(unit.right) || W;
+          const uAnchor = unit.textAnchor === "start" ? "start" : "end";
+          const uAttrs =
+            ` font-size="${uFs}" font-weight="700"` +
+            ` font-family="${escapeHtml(String(unit.fontFamily || "Kanit, sans-serif"))}"` +
+            ` fill="${escapeHtml(String(unit.color || "#123B67"))}"` +
+            ` stroke="${escapeHtml(String(unit.halo || "#ffffff"))}"` +
+            ` stroke-width="${Number(unit.haloWidth) || 3}"` +
+            ` stroke-linejoin="round" paint-order="stroke"`;
+          unit.lines.forEach((line, index) => {
+            const y = uTop + index * uLh + uLh / 2 + uFs * 0.35;
+            parts.push(
+              `<text x="${uX}" y="${y}" text-anchor="${uAnchor}"` +
+                uAttrs +
+                `>${escapeHtml(String(line))}</text>`,
+            );
+          });
         }
         return `<g class="title-layer" pointer-events="none">${parts.join("")}</g>`;
       };
@@ -4169,13 +4195,17 @@
 
     renderLabelOffsetState();
 
-    // 标题三行 / 颜色 / 附言三行 / 与标题间距：任何改动都重新拉一次预览（服务端按共享
-    // titleLayout 算版面），并把当前值写进 localStorage。
+    // 标题三行 / 颜色 / 附言三行 / 与标题间距 / 片头「单位」（含换行下拉）：
+    // 任何改动都重新拉一次预览（服务端按共享 titleLayout 算版面），并把当前值
+    // 写进 localStorage。select 同时监听 change，避免个别浏览器只发 change
+    // 不发 input 时下拉改了却不刷新（debounce + 幂等持久化，重复触发无害）。
     Array.from(document.querySelectorAll("[data-title-input]")).forEach(
       (input) => {
-        input.addEventListener("input", () => {
-          persistTitleSettings();
-          scheduleFramingPreview();
+        ["input", "change"].forEach((type) => {
+          input.addEventListener(type, () => {
+            persistTitleSettings();
+            scheduleFramingPreview();
+          });
         });
       },
     );

@@ -137,13 +137,14 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 
 ## 片头「单位」（2026-12-06）
 
-「3 / 视频与 TTS 设置」里「输出文件名」**上方**新增一栏「单位」：片头卡片上独立的一行文字（如「单位：人」），右对齐、深蓝 `#123B67` 配白色细描边 halo、Kanit 字体，落在附言最后一行下方、蓝色海洋背景上。⚠️ 它和「1 / 排名数据」里每个府读数自带的 `unit` 列、以及 `ProjectData.unit`（读数单位兜底）**不是同一个东西**：那个跟着每个府的读数走，这个只在片头上屏一次。新字段叫 `unitOverlay`，互不干扰。
+「3 / 视频与 TTS 设置」里「输出文件名」**上方**新增一栏「单位」：片头卡片上独立的文字（默认单行，如「单位：人」），深蓝 `#123B67` 配白色细描边 halo、Kanit 字体，落在附言最后一行下方、蓝色海洋背景上。⚠️ 它和「1 / 排名数据」里每个府读数自带的 `unit` 列、以及 `ProjectData.unit`（读数单位兜底）**不是同一个东西**：那个跟着每个府的读数走，这个只在片头上屏一次。新字段叫 `unitOverlay`，互不干扰。
 
 - **可空**：文本框留空 / 纯空白 → `resolveTitleLayout` 输出 `unitOverlay: null`，预览与成片都不画；默认值就是空，所以旧 props 与没填这一栏时成片**逐帧不变**（静帧 SHA256 验证一致）。标题三行与附言全空、只填单位时，header 仍会渲染这一行。
-- **四个框**：文本框 + 「字体大小」（默认 `22`，显式填过则不再自动缩字，超长仍由 overflow 兜底）+「左右平移」（默认 `0`，正数右移 / 负数左移，夹到 ±600）+「上下平移」（默认 **`250`**，相对附言最后一行底部，可负，夹到 ±1200）。附言全空时改从条带底起算（间距不计入）。
-- **显示时机与标题 / 附言完全一致**：这一行就放在同一个 `<header>` 里，共用 `intro * titleOpacity` 与 `translateY`，所以开场全图时显示、开场白念完随运镜到排名府一起淡出、片尾回到全图时不重新出现。
-- **同源**：位置 / 字号 / 颜色 / halo 只在 `src/video/layout/titleLayout.ts` 算一次，输出 `unitOverlay.topFromBand`（相对条带顶）与 `right`（右对齐锚点 x）。`/api/framing/preview` 把整个 `titleLayout` 下发给网页 `titleSvg()` 照着画；成片 header 里 `top: topFromBand` + `translateX(offsetX)` 用同一份值；`/api/generate` 把 4 个字段写进 `renderProps.project` 与 `timeline.json`。它**不占文档流、不计入 `totalHeight`**，所以安全区 `header:title` 审计矩形与之前完全一致。
-- 单测：`npm run test:title`（留空/缺省不画且版面不变、默认 22/0/250 与几何同源、平移可负与夹取、显式字号优先、附言全空仍独立显示、四处接线静态同源断言）。
+- **五个控件**：文本框 + 右侧「不换行 / 换行」下拉 + 「字体大小」（默认 `22`，显式填过则不再自动缩字，超长仍由 overflow 兜底）+「左右平移」（默认 `0`，正数右移 / 负数左移，夹到 ±600）+「上下平移」（默认 **`250`**，相对附言最后一行底部，可负，夹到 ±1200）。附言全空时改从条带底起算（间距不计入）。
+- **换行下拉（2026-12-06 第二轮，第三轮改为右对齐）**：默认 `nowrap` = 单行右对齐（与第一轮逐帧一致）。选 `wrap` 时，**以 `/`、全角 `／`、英文 `:`、中文 `：`、以及一个或多个空白为分隔符**把文本切成多行（`splitUnitOverlayLines`：`/[\/／：:\s]+/`，连续多个合并、空段丢弃），**分隔符本身不显示**；多行**同样右对齐**（2026-12-06 第三轮用户要求，最初为左对齐），每行右端都齐平贴住 `right` 锚点，`anchorX === right`、`textAnchor === 'end'`，所以整块视觉位置不变；「左右平移」仍作用于整块。多行字号统一、由最长行决定（显式字号框优先），行距沿用附言的 1.35，`blockHeight = 行数 × lineHeight`。文本全是分隔符时切不出行，整块不画。例：`单位：人 / 数据来源：NSO` → 4 行「单位」「人」「数据来源」「NSO」，四行右端齐平。
+- **显示时机与标题 / 附言完全一致**：这一行就放在同一个 `<header>` 里，共用 `intro * titleOpacity` 与 `translateY`，所以开场全图时显示、开场白念完随运镜到排名府一起淡出、片尾回到全图时不重新出现；换行多行同样一起淡出。
+- **同源**：位置 / 切行 / 字号 / 颜色 / halo 只在 `src/video/layout/titleLayout.ts` 算一次，输出 `unitOverlay.lines` / `topFromBand`（相对条带顶）/ `right` / `anchorX` / `textAnchor`（当前两种模式恒为 `end` 右对齐，`anchorX === right`）。`/api/framing/preview` 把整个 `titleLayout` 下发给网页 `titleSvg()`：逐行按 `topFromBand + i×lineHeight` 画到 `x=anchorX`、`text-anchor=textAnchor`；成片 header 里不换行分支仍是 `textAlign:right + translateX(offsetX)`、换行分支是与它同构的右对齐多行容器（`left:0 / width:100% / paddingRight / textAlign:right`），两边同读一份；`/api/generate` 把 5 个字段写进 `renderProps.project` 与 `timeline.json`。它**不占文档流、不计入 `totalHeight`**，所以安全区 `header:title` 审计矩形与之前完全一致。
+- 单测：`npm run test:title`（留空/缺省不画且版面不变、默认 22/0/250 与几何同源、平移可负与夹取、显式字号优先、附言全空仍独立显示、换行开关规整、六种分隔符切分、多行右对齐与统一锚点、不换行逐帧回归、全分隔符不显示、四处接线静态同源断言）。
 
 ## 配色与府界
 

@@ -339,6 +339,8 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
         unitOverlayFontSize: project.unitOverlayFontSize,
         unitOverlayOffsetX: project.unitOverlayOffsetX,
         unitOverlayOffsetY: project.unitOverlayOffsetY,
+        // 换行开关：'wrap' 时切多行、仍右对齐；缺省 'nowrap' 保持单行右对齐。
+        unitOverlayWrap: project.unitOverlayWrap,
         title: project.title,
         subtitle: project.subtitle,
       }),
@@ -355,6 +357,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       project.unitOverlayFontSize,
       project.unitOverlayOffsetX,
       project.unitOverlayOffsetY,
+      project.unitOverlayWrap,
       project.title,
       project.subtitle,
     ],
@@ -363,6 +366,16 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
   // 条带以上下半高居中于该点，附言顺次排在条带下方。
   const titleCenterY =
     design.core.y0 + (design.core.y1 - design.core.y0) / 3;
+  // 「单位」的白色细描边 halo：单行与多行（都是右对齐）两种模式共用同一份
+  // 样式，值来自共享排版模块（unitOverlay.halo / haloWidth）。
+  const unit = titleLayout.unitOverlay;
+  const unitTextShadow = unit
+    ? [
+        `0 0 ${unit.haloWidth}px ${unit.halo}`,
+        `0 0 ${unit.haloWidth}px ${unit.halo}`,
+        `0 0 ${unit.haloWidth * 2}px ${unit.halo}`,
+      ].join(", ")
+    : "";
 
   return (
     <AbsoluteFill
@@ -515,41 +528,76 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
               </div>
             ) : null}
             {/* 片头「单位」：附言最后一行下方（默认 250px）的蓝色海洋区域，
-                右对齐、深蓝字配白色细描边 halo，样式与附言一致。绝对定位在
-                header 内、不占文档流；top 直接用共享模块的 topFromBand
-                （header 的 top 就是条带顶），左右平移用 offsetX 的 translateX
-                ——与预览 SVG 里的 right 锚点同源。显示时机完全跟随 header
-                的 opacity / translateY，所以开场出现、运镜到排名府时淡出、
-                片尾不回来，与标题和附言一模一样。留空则 unitOverlay 为 null，
-                这一块不渲染。 */}
-            {titleLayout.unitOverlay ? (
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: titleLayout.unitOverlay.topFromBand,
-                  boxSizing: "border-box",
-                  width: "100%",
-                  paddingRight: POSTSCRIPT_SIDE_PADDING,
-                  textAlign: "right",
-                  transform: `translateX(${titleLayout.unitOverlay.offsetX}px)`,
-                  height: titleLayout.unitOverlay.lineHeight,
-                  lineHeight: `${titleLayout.unitOverlay.lineHeight}px`,
-                  fontSize: titleLayout.unitOverlay.fontSize,
-                  fontFamily: titleLayout.unitOverlay.fontFamily,
-                  fontWeight: 700,
-                  color: titleLayout.unitOverlay.color,
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textShadow: [
-                    `0 0 ${titleLayout.unitOverlay.haloWidth}px ${titleLayout.unitOverlay.halo}`,
-                    `0 0 ${titleLayout.unitOverlay.haloWidth}px ${titleLayout.unitOverlay.halo}`,
-                    `0 0 ${titleLayout.unitOverlay.haloWidth * 2}px ${titleLayout.unitOverlay.halo}`,
-                  ].join(", "),
-                }}
-              >
-                {titleLayout.unitOverlay.text}
-              </div>
+                深蓝字配白色细描边 halo，样式与附言一致。绝对定位在 header 内、
+                不占文档流；top 用共享模块的 topFromBand（header 的 top 就是
+                条带顶）。显示时机完全跟随 header 的 opacity / translateY，
+                所以开场出现、运镜到排名府时淡出、片尾不回来。
+                下拉「不换行」：单行右对齐，用 offsetX 的 translateX，与预览
+                SVG 的 right 锚点同源 —— 这一分支与上一轮逐帧一致。
+                下拉「换行」：按共享模块切好的 lines 逐行画、**同样右对齐**，
+                容器与不换行分支同构（left:0 / width:100% / paddingRight /
+                textAlign:right / translateX(offsetX)），每行右端都贴 right，
+                与预览 SVG 的 text-anchor="end" x=anchorX 同源。留空则不渲染。 */}
+            {unit ? (
+              unit.wrap === "wrap" ? (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    top: unit.topFromBand,
+                    boxSizing: "border-box",
+                    width: "100%",
+                    paddingRight: POSTSCRIPT_SIDE_PADDING,
+                    textAlign: "right",
+                    transform: `translateX(${unit.offsetX}px)`,
+                    height: unit.blockHeight,
+                    overflow: "hidden",
+                  }}
+                >
+                  {unit.lines.map((line, index) => (
+                    <div
+                      key={index}
+                      style={{
+                        height: unit.lineHeight,
+                        lineHeight: `${unit.lineHeight}px`,
+                        fontSize: unit.fontSize,
+                        fontFamily: unit.fontFamily,
+                        fontWeight: 700,
+                        color: unit.color,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textShadow: unitTextShadow,
+                      }}
+                    >
+                      {line}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    top: unit.topFromBand,
+                    boxSizing: "border-box",
+                    width: "100%",
+                    paddingRight: POSTSCRIPT_SIDE_PADDING,
+                    textAlign: "right",
+                    transform: `translateX(${unit.offsetX}px)`,
+                    height: unit.lineHeight,
+                    lineHeight: `${unit.lineHeight}px`,
+                    fontSize: unit.fontSize,
+                    fontFamily: unit.fontFamily,
+                    fontWeight: 700,
+                    color: unit.color,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textShadow: unitTextShadow,
+                  }}
+                >
+                  {unit.text}
+                </div>
+              )
             ) : null}
           </header>
         ) : null}

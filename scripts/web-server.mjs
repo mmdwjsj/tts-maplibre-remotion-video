@@ -1119,6 +1119,8 @@ const server = http.createServer(async (req, res) => {
             unitOverlayFontSize: body.unitOverlayFontSize,
             unitOverlayOffsetX: body.unitOverlayOffsetX,
             unitOverlayOffsetY: body.unitOverlayOffsetY,
+            // 换行下拉：'wrap' 时共享模块切多行、仍右对齐；缺省 'nowrap'。
+            unitOverlayWrap: body.unitOverlayWrap,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1420,6 +1422,8 @@ const server = http.createServer(async (req, res) => {
             unitOverlayFontSize: body.unitOverlayFontSize,
             unitOverlayOffsetX: body.unitOverlayOffsetX,
             unitOverlayOffsetY: body.unitOverlayOffsetY,
+            // 换行下拉：'wrap' 时共享模块切多行、仍右对齐；缺省 'nowrap'。
+            unitOverlayWrap: body.unitOverlayWrap,
             title: body.title,
             subtitle: body.subtitle,
           })
@@ -1699,6 +1703,10 @@ const server = http.createServer(async (req, res) => {
         unitOverlayOffsetY: titleLayoutModule
           ? titleLayoutModule.normalizeUnitOverlayOffsetY(body.unitOverlayOffsetY)
           : undefined,
+        // 换行下拉：回查这次成片实际生效的 nowrap / wrap。
+        unitOverlayWrap: titleLayoutModule
+          ? titleLayoutModule.normalizeUnitOverlayWrap(body.unitOverlayWrap)
+          : undefined,
         outputName,
         fps,
         width,
@@ -1875,6 +1883,10 @@ const server = http.createServer(async (req, res) => {
             : undefined,
           unitOverlayOffsetY: titleLayoutModule
             ? titleLayoutModule.normalizeUnitOverlayOffsetY(body.unitOverlayOffsetY)
+            : undefined,
+          // 换行下拉：渲染端 resolveTitleLayout 按它切行 / 统一右对齐锚点。
+          unitOverlayWrap: titleLayoutModule
+            ? titleLayoutModule.normalizeUnitOverlayWrap(body.unitOverlayWrap)
             : undefined,
           // 读数字号倍率：渲染端 resolveLabelLayout 按它把整套标尺等比放大。
           labelScale,

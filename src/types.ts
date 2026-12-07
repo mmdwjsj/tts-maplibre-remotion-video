@@ -111,6 +111,13 @@ export type ProjectData = {
   unitOverlayOffsetX?: number | string;
   /** 「单位」上下平移（px），相对附言最后一行底部；缺省 250，可填负数。 */
   unitOverlayOffsetY?: number | string;
+  /**
+   * 「单位」换行开关（2026-12-06）：网页文本框右侧下拉「不换行 / 换行」。
+   * 缺省 / 非法 = `nowrap`（单行右对齐，逐帧不变）；`wrap` 时按 `/`、`／`、
+   * `:`、`：`、一个或多个空白切分文本成多行、分隔符不显示，每行**仍右对齐**
+   * （右端齐平贴住 right 锚点），每行字号统一。
+   */
+  unitOverlayWrap?: 'nowrap' | 'wrap';
   unit?: string;
   locale: 'en' | 'th' | 'zh';
   rankings: RankingDatum[];

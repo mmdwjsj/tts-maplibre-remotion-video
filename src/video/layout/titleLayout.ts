@@ -163,6 +163,15 @@ export const UNIT_OVERLAY_OFFSET_X_MIN = -600;
 export const UNIT_OVERLAY_OFFSET_X_MAX = 600;
 /** 「单位」默认字号：沿用附言基础字号 22；右侧字号框显式改过则以填值为准。 */
 export const UNIT_OVERLAY_BASE_FONT = POSTSCRIPT_BASE_FONT;
+/**
+ * 「单位」换行开关（2026-12-06）：下拉「不换行 / 换行」，默认 `nowrap`
+ * ——即上一轮的单行右对齐效果，旧 props / 没带该字段的请求逐帧不变。
+ * 选 `wrap` 时按 `/`、`／`、`:`、`：`、一个或多个空白切分文本成多行，
+ * 分隔符切掉不显示；多行**同样右对齐**，每行右端都贴住 right 锚点
+ * （2026-12-06 第三轮用户把换行改回右对齐，详见 splitUnitOverlayLines）。
+ */
+export type UnitOverlayWrap = 'nowrap' | 'wrap';
+export const UNIT_OVERLAY_WRAP_DEFAULT: UnitOverlayWrap = 'nowrap';
 
 /* -------------------------------------------------------------------------- *
  * 数据结构
@@ -198,11 +207,22 @@ export type ResolvedPostscriptLine = {
 /**
  * 片头「单位」文字：留空时整个 TitleLayout.unitOverlay 为 null（预览与成片
  * 都不画）。几何量在这里一次算好，避免预览 SVG 与成片各自推导位置。
+ * 2026-12-06 起支持「换行」：多行与单行一样右对齐，每行右端贴 right。
  */
 export type ResolvedUnitOverlay = {
+  /** 文本框原文（trim 后），不换行时就是唯一一行；换行时仅用于回查。 */
   text: string;
+  /** 实际生效的换行开关。 */
+  wrap: UnitOverlayWrap;
+  /** 实际要画的行：不换行 = [text]；换行 = 按分隔符切分后的非空段。 */
+  lines: string[];
   fontSize: number;
   lineHeight: number;
+  /** 整块高度 = lines.length × lineHeight（不换行时等于单行高）。 */
+  blockHeight: number;
+  /** 整块宽度（换行时 = 最长行估宽 px；不换行时为 0）。仅作审计 / 测试用，
+   *  右对齐定位不依赖它。 */
+  blockWidth: number;
   color: string;
   fontFamily: string;
   /** 白色细描边（halo）颜色与宽度，沿用附言，压在亮蓝海洋上可读。 */
@@ -214,8 +234,15 @@ export type ResolvedUnitOverlay = {
   /** 相对「条带顶」的垂直偏移：成片 header 的 top 就是条带顶，直接用它；
    *  预览 SVG 用 bandTop + 它，两边同源。附言全空时从条带底起算。 */
   topFromBand: number;
-  /** 右对齐锚点 x（设计画布坐标）= 画布宽 - 附言右侧留白 + offsetX。 */
+  /** 右对齐锚点 x（设计画布坐标）= 画布宽 - 附言右侧留白 + offsetX。
+   *  单行与多行都用它：每行右端都贴住这里。 */
   right: number;
+  /** 实际落笔锚点 x：两种模式恒等于 right（2026-12-06 第三轮起换行也
+   *  右对齐）。保留字段供预览 SVG / 时间轴回查统一读取。 */
+  anchorX: number;
+  /** SVG / HTML 对齐口径：当前两种模式恒为 `end`（右对齐）；保留 `start`
+   *  分支供两端通用读取兼容，将来若改回左对齐只动本模块即可。 */
+  textAnchor: 'end' | 'start';
 };
 
 export type TitleLayout = {
@@ -269,6 +296,8 @@ export type TitleLayoutInput = {
   unitOverlayOffsetX?: unknown;
   /** 「单位」上下平移（px）；缺省 / 非法回落 250，可负。 */
   unitOverlayOffsetY?: unknown;
+  /** 「单位」换行开关（网页下拉 'nowrap' / 'wrap'）；缺省 / 非法回落 'nowrap'。 */
+  unitOverlayWrap?: unknown;
   /** 兼容旧 props：没给 titleLines 时，把旧 title 当核心行、subtitle 当次级行。 */
   title?: unknown;
   subtitle?: unknown;
@@ -447,6 +476,37 @@ export const normalizeUnitOverlayFontSize = (raw: unknown): number =>
   normalizeFontSize(raw, UNIT_OVERLAY_BASE_FONT);
 
 /**
+ * 「单位」换行开关规整：只有明确的 `wrap`（或布尔 true）才换行，其余一律
+ * `nowrap`。网页下拉的 value 就是 'nowrap' / 'wrap'；缺省 / 非法 / 旧 props
+ * 都回落单行，保证改动前逐帧不变。
+ */
+export const normalizeUnitOverlayWrap = (raw: unknown): UnitOverlayWrap =>
+  raw === 'wrap' || raw === true ? 'wrap' : UNIT_OVERLAY_WRAP_DEFAULT;
+
+/**
+ * 把「单位」文本切成实际要画的行（2026-12-06 用户拍板：分隔符切掉不显示）。
+ *
+ *  - `nowrap`：整段原文就是一行（保持上一轮的单行右对齐，逐帧不变）。
+ *  - `wrap`  ：以 `/`、全角 `／`、英文 `:`、中文 `：`、以及空白（含一个或
+ *    多个空格、全角空格、换行）为分隔符；连续多个分隔符用 `+` 合并成一个，
+ *    切出来的空段丢弃不占位，所以不会冒出空行。
+ *    例：`单位：人 / 数据来源：NSO` → `['单位', '人', '数据来源', 'NSO']`。
+ *
+ * 这是预览 / 成片 / 时间轴回查共用的唯一切分规则，不把正则散到两端。
+ */
+export const splitUnitOverlayLines = (
+  text: string,
+  wrap: UnitOverlayWrap,
+): string[] => {
+  if (!text) return [];
+  if (wrap !== 'wrap') return [text];
+  return text
+    .split(/[\/／：:\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+};
+
+/**
  * 附言三行**保留空行槽位**：normalizePostscript 会过滤空行、把后面的行往前
  * 挤，拿过滤后的 index 配字号会把「第 2 行的字号」错配到第 1 行。这里固定
  * 返回 3 个字符串，空串表示那一行没填，字号按原始行号一一对应。
@@ -601,30 +661,56 @@ export const resolveTitleLayout = (input: TitleLayoutInput = {}): TitleLayout =>
   // 片头「单位」：留空 → null，预览与成片都不画。几何只在这里算一次：
   // topFromBand 相对条带顶（成片 header 的 top 就是条带顶，预览用 bandTop + 它），
   // right 是右对齐锚点的画布 x。附言全空时从条带底起算，与 totalHeight 同口径。
+  // 换行模式：按分隔符切行、整组字号由最长行决定；2026-12-06 第三轮起多行
+  // 与单行一样右对齐，每行右端都贴 right（anchorX 恒等于 right、textAnchor
+  // 恒为 'end'），整块视觉位置不变。不换行分支的每个字段都与上一轮完全
+  // 一致，旧 props 逐帧不变。
   const unitText = normalizeUnitOverlayText(input.unitOverlay);
+  const unitWrap = normalizeUnitOverlayWrap(input.unitOverlayWrap);
+  const unitLines = splitUnitOverlayLines(unitText, unitWrap);
   const unitOffsetX = normalizeUnitOverlayOffsetX(input.unitOverlayOffsetX);
   const unitOffsetY = normalizeUnitOverlayOffsetY(input.unitOverlayOffsetY);
+  const unitMeasure = unitLines.reduce(
+    (longest, line) =>
+      estimateTextEm(line) > estimateTextEm(longest) ? line : longest,
+    '',
+  );
   const unitFontSize = resolveUserFontSize(
-    unitText,
+    unitMeasure,
     normalizeUnitOverlayFontSize(input.unitOverlayFontSize),
     UNIT_OVERLAY_BASE_FONT,
     TITLE_CANVAS_WIDTH - 2 * POSTSCRIPT_SIDE_PADDING,
   );
-  const unitOverlay: ResolvedUnitOverlay | null = unitText
-    ? {
-        text: unitText,
-        fontSize: unitFontSize,
-        lineHeight: Math.round(unitFontSize * POSTSCRIPT_LINE_HEIGHT_RATIO),
-        color: TITLE_COLORS.postscript,
-        fontFamily: TITLE_FONT_FAMILY,
-        halo: TITLE_COLORS.postscriptHalo,
-        haloWidth: POSTSCRIPT_HALO_WIDTH,
-        offsetX: unitOffsetX,
-        offsetY: unitOffsetY,
-        topFromBand: totalHeight + unitOffsetY,
-        right: TITLE_CANVAS_WIDTH - POSTSCRIPT_SIDE_PADDING + unitOffsetX,
-      }
-    : null;
+  const unitLineHeight = Math.round(unitFontSize * POSTSCRIPT_LINE_HEIGHT_RATIO);
+  const unitRight = TITLE_CANVAS_WIDTH - POSTSCRIPT_SIDE_PADDING + unitOffsetX;
+  const unitBlockWidth = unitLines.length
+    ? Math.max(...unitLines.map((line) => estimateTextEm(line) * unitFontSize))
+    : 0;
+  // 单行 / 多行都是右对齐：落笔锚点恒为 right，不再用最长行估宽反推左边界。
+  const unitAnchorX = unitRight;
+  // 全是分隔符时切不出任何行，整个块就不画（等价于留空）。
+  const unitOverlay: ResolvedUnitOverlay | null =
+    unitText && unitLines.length
+      ? {
+          text: unitText,
+          wrap: unitWrap,
+          lines: unitLines,
+          fontSize: unitFontSize,
+          lineHeight: unitLineHeight,
+          blockHeight: unitLineHeight * unitLines.length,
+          blockWidth: unitWrap === 'wrap' ? unitBlockWidth : 0,
+          color: TITLE_COLORS.postscript,
+          fontFamily: TITLE_FONT_FAMILY,
+          halo: TITLE_COLORS.postscriptHalo,
+          haloWidth: POSTSCRIPT_HALO_WIDTH,
+          offsetX: unitOffsetX,
+          offsetY: unitOffsetY,
+          topFromBand: totalHeight + unitOffsetY,
+          right: unitRight,
+          anchorX: unitAnchorX,
+          textAnchor: 'end',
+        }
+      : null;
 
   return {
     lines,
