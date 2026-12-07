@@ -178,6 +178,16 @@ export type FramingOptions = {
    * 更小）。只作用于数据驱动取景；最终仍受 minZoom/maxZoom 约束。
    */
   zoomDistance?: number;
+  /**
+   * 全图溢出值（百分数）：只在开场 / 片尾那张「泰国整体图」上，于 fitExtent
+   * 算出的全图视口基础上继续等比放大 / 缩小。正数放大（镜头更靠近地图，地图
+   * 溢出画面），负数缩小（拉远、留白更多），0 / 缺省 = 不动，逐帧不变。
+   *
+   * 与 zoomDistance 的区别：zoomDistance 作用于**数据驱动取景**；本参数只
+   * 作用于 `full-country` 视口，data-driven / manual 取景与 4 分运镜的 4 个
+   * 分区镜头都不读它。换算与落点见 countryOverflowFactor / applyCountryOverflow。
+   */
+  countryOverflow?: number;
   /** When true, a coverage shortfall is reported as a loud warning. */
   strictCoverage?: boolean;
   manualCenter?: [number, number];
@@ -1493,6 +1503,63 @@ export const createProjection = (viewport: FramingViewport): GeoProjection => {
   return squashProjection(base, 1 - squash, (viewport.rect.y0 + viewport.rect.y1) / 2);
 };
 
+/* -------------------------------------------------------------------------- *
+ * 全图溢出值（countryOverflow）
+ *
+ * 开场 / 片尾的「泰国整体图」是 fitWholeCountry(fullRect) 的结果：把整张泰国
+ * 刚好塞进核心安全区，本身没有任何倍率输入。这里提供一层**事后变换**，让
+ * 用户在这个已算好的结果上继续拉近 / 拉远。
+ *
+ * 刻意不把它塞进 resolveViewport 的 full-country 分支：4 分运镜的 4 个分区
+ * 视口由 zoneViewport(intro, rect, core) 用 `intro.scale` 推导，网页预览的
+ * countryPaths / countryLabels / 4 个虚线框也都画在 intro 这套坐标里。若改了
+ * intro 本身，分区镜头与框坐标会一起漂移。所以基准视口保持原样，只在**真正
+ * 显示全图的那些帧**调用 applyCountryOverflow 生成一份派生视口。
+ * -------------------------------------------------------------------------- */
+
+/** 全图溢出值范围（百分数）：-90% = 缩到 0.1 倍，+400% = 放大到 5 倍。 */
+export const COUNTRY_OVERFLOW_MIN = -90;
+export const COUNTRY_OVERFLOW_MAX = 400;
+export const COUNTRY_OVERFLOW_DEFAULT = 0;
+
+/** 规整：非法 / 缺省回落 0（逐帧不变），超界夹取到 [-90, 400]。 */
+export const normalizeCountryOverflow = (raw: unknown): number => {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return COUNTRY_OVERFLOW_DEFAULT;
+  return clamp(value, COUNTRY_OVERFLOW_MIN, COUNTRY_OVERFLOW_MAX);
+};
+
+/** 溢出值 → 缩放倍率：+20 → ×1.2（放大），-20 → ×0.8（缩小），0 → ×1。 */
+export const countryOverflowFactor = (raw: unknown): number =>
+  1 + normalizeCountryOverflow(raw) / 100;
+
+/**
+ * 在**已解析的全图视口**上叠加溢出调整。以 `rect` 中心（也是 squash 的 y 轴
+ * 支点）为轴等比缩放，地图中心保持不动；只改 scale / zoom / translate /
+ * visibleLonSpan，其余字段（含 mode、rect、squash、coverage）一律不动。
+ * factor === 1 时原样返回同一个对象，保证不填参数时成片逐帧不变。
+ */
+export const applyCountryOverflow = (
+  viewport: FramingViewport,
+  raw: unknown,
+): FramingViewport => {
+  const factor = countryOverflowFactor(raw);
+  if (Math.abs(factor - 1) < 1e-9) return viewport;
+  const pivot = rectCenter(viewport.rect);
+  const scale = viewport.scale * factor;
+  const translate: [number, number] = [
+    pivot[0] + (viewport.translate[0] - pivot[0]) * factor,
+    pivot[1] + (viewport.translate[1] - pivot[1]) * factor,
+  ];
+  return {
+    ...viewport,
+    scale,
+    zoom: scaleToZoom(scale),
+    translate,
+    visibleLonSpan: viewport.visibleLonSpan / factor,
+  };
+};
+
 /**
  * Ease-in-out (cubic). A camera move that starts and stops linearly reads as a
  * mechanical slide; easing it is what makes it feel like a camera.
@@ -1575,6 +1642,18 @@ export const projectFeatures = (
   }
   return result;
 };
+
+/**
+ * 整份 GeoJSON 在该视口下的屏幕外接框（design canvas 像素）。预览端用它画
+ * 「片头 / 片尾全图」的溢出范围，放大时会超出画布 —— 正是「溢出」的字面效果。
+ */
+export const projectBounds = (
+  viewport: FramingViewport,
+  geojson: FramingGeoJson,
+): [[number, number], [number, number]] =>
+  geoPath(createProjection(viewport)).bounds(
+    geojson as unknown as GeoPermissibleObjects,
+  );
 
 /** Human readable summary lines for the generation log / UI. */
 export const describeViewport = (viewport: FramingViewport): string[] => {

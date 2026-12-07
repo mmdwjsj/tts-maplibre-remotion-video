@@ -69,8 +69,19 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 | `strictCoverage` | `false` | 开启后，未能覆盖全部排名区域时输出显式告警 |
 | `cameraMove` | `true` | 开场运镜：开局 0.5s 后由全图推进到取景、第一个名次念完停住；`false` 恢复全片固定镜头 |
 | `manualCenter` / `manualZoom` | — | 仅 `fitMode: "manual"` 时生效，zoom 会被收敛到限制内 |
+| `countryOverflow` | `0` | 全图溢出值（%），只调开场 / 片尾全图；详见下一节 |
 
 同一份输入、同一配置永远得到同一个视口（结果可复现且带缓存），不同视频任务之间互不共享。取景结果同时写进 `timeline.json` 的 `framing` 块，方便核对。取景计算与逐帧渲染完全分离：地图组件每帧只用现成的 `scale/translate` 重建投影。
+
+### 全图溢出值（2026-12-07）
+
+「4 / 地图取景」面板**最后**一个输入框 `countryOverflow`：百分数，默认 `0`，范围 `-90 ~ 400`（`step 5`，可填负数）。开场 / 片尾那张「泰国整体图」本来是 `fitWholeCountry(fullRect)` 的结果 —— 把整张泰国刚好塞进核心安全区，**本身没有任何倍率输入**。这个参数在它算好之后继续等比放大 / 缩小：**正数放大（镜头更靠近地图，地图溢出画面被裁）、负数缩小（拉远、四周留白更多）**。换算 `factor = 1 + value / 100`（`+50` → ×1.5，`-30` → ×0.7）；`0` / 缺省时 `applyCountryOverflow` 原样返回同一个视口对象，成片**逐帧不变**。
+
+- **作用范围严格只有「显示整张全图」的那些帧**：4 分运镜的 `viewports.country`（开场、片尾都走它）、整体模式的开场运镜起点。`data-driven` / `manual` 取景结果、以及 4 分运镜中间的 4 个分区镜头都不读它 —— 分区仍以**未缩放的** `framingIntro` 推导（`zoneViewport(framingIntro, rect, core)`），所以调这个参数分区镜头逐帧不变（静帧 SHA256 验证一致）。整体模式片尾停在 `framingTarget`（不回全图），因此只有开场那一段受影响。
+- **与 `zoomDistance`（取景远近）的区别**：后者只作用于数据驱动取景，全图不吃；前者只作用于全图，数据驱动取景不吃。两者互不干扰。
+- **同源**：`normalizeCountryOverflow` / `countryOverflowFactor` / `applyCountryOverflow` / `projectBounds` 都在 `src/framing/resolveViewport.ts`，以 `rect` 中心为支点只改 `scale / zoom / translate / visibleLonSpan` 四个字段，其余（mode、rect、squash、coverage…）一律不动。`/api/framing/preview` 下发 `countryViewport` 与 `countryOverflowBox`；网页在 4 分运镜编辑视图里画一层橙色实线框标出调整后的全图范围（放大时框超出画布，正是「溢出」的字面效果），并在取景信息里新增「片头/片尾全图」一行显示调整后的 zoom。**4 个分区框坐标、`countryPaths`、`countryLabels` 一律保持未缩放**，避免框与成片分区取景错位（页面里 `stroke-dasharray` 仍只允许分区框使用）。
+- ⚠️ 片尾全部读数仍按推近取景的 `labels` 落位，不随全图缩放；放大较多时部分读数可能被裁到画面外，这是既有设计的副作用，不是本参数引入的错位。
+- 单测：`npm run test:country-overflow`（规整 / 换算 / 缺省逐帧不变 / 几何按倍率缩放且中心不动 / 分区基准不受影响 / 四处接线静态同源断言）。
 
 测试：`npm run test:framing` 覆盖集中、南部、离群、分散、异常输入、多任务隔离与模式切换（A–G 场景，使用真实 77 府数据），以及开场运镜插值（两端即两个视口、zoom 单调推进、画面中心不漂、开关语义）；`npm run test:timeline` 覆盖「一行拆成名次/府名两段」「府名开口即点亮」「名次播报期间保持上一个府」「标题随开场白消失」「运镜 0.5s 起步 + 第一个名次念完落位」「无开场白时仍按同一拍点推进」「名次过快时保留最短行程」「旧 props 兼容」「无音频元数据回退」；`npm run test:data` 覆盖 id 与名称不一致、别名归一化、相似府名、空名与未知 id，以及 id/英文名/泰文名三向解析（含泰文 `จังหวัด` 前缀、短泰文名不误配、多候选不猜）与府列表三列完整性。
 

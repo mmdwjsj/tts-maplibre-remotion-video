@@ -25,7 +25,12 @@ import {
   TITLE_SIDE_PADDING,
   resolveTitleLayout,
 } from "./layout/titleLayout";
-import { MAP_STAGE, blendViewport, resolveViewport } from "../framing/resolveViewport";
+import {
+  MAP_STAGE,
+  applyCountryOverflow,
+  blendViewport,
+  resolveViewport,
+} from "../framing/resolveViewport";
 import {
   DEFAULT_ZONE_RATIO,
   QUAD_ZONE_IDS,
@@ -208,6 +213,16 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       ),
     [project, framingStage],
   );
+  // 「全图溢出值」：只在开场 / 片尾显示整张泰国全图时，于 fitExtent 算出的
+  // framingIntro 基础上继续等比放大 / 缩小（正数靠近地图、负数拉远）。
+  // 基准 framingIntro 刻意保持未缩放 —— 4 分运镜的 4 个分区视口由
+  // zoneViewport(framingIntro, rect, core) 推导，网页预览的 countryPaths /
+  // countryLabels / 4 个虚线框也都画在它这套坐标里，不能跟着漂移。
+  // 不填参数时 applyCountryOverflow 原样返回同一个对象，成片逐帧不变。
+  const framingCountry = useMemo(
+    () => applyCountryOverflow(framingIntro, project.framing?.countryOverflow),
+    [framingIntro, project.framing?.countryOverflow],
+  );
   // Intro camera move. The window comes straight from the timeline — it *is* the
   // opening line — so the camera and the voice start and stop together. Outside
   // the window the camera is pinned to one of the two resolved viewports, which
@@ -242,7 +257,9 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       MAP_STAGE,
     );
     const viewports: Record<string, ReturnType<typeof zoneViewport>> = {
-      country: framingIntro,
+      // 开场 / 片尾的全图镜头吃溢出调整；4 个分区镜头仍以未缩放的
+      // framingIntro 为基准，所以调这个参数不会动中间的分区运镜。
+      country: framingCountry,
     };
     QUAD_ZONE_IDS.forEach((zone, index) => {
       viewports[zone] = zoneViewport(framingIntro, rects[index], design.core);
@@ -253,6 +270,7 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
     project.zoneRatio,
     project.zoneRects,
     framingIntro,
+    framingCountry,
     design.core,
   ]);
 
@@ -291,13 +309,21 @@ export const ThailandRankingVideo: React.FC<{ project: ProjectData }> = ({
       const to = quad.viewports[state.to];
       return state.progress >= 1 ? to : blendViewport(from, to, state.progress);
     }
-    // 整体（默认）：与本次改动前完全一致。
+    // 整体（默认）：开场全图吃溢出调整，运镜从调整后的全图推进到取景结果。
+    // 整体模式片尾停在 framingTarget（不回全图），所以只有开场这一段受影响。
     return !framingTarget.cameraMove || cameraProgress >= 1
       ? framingTarget
       : cameraProgress <= 0
-        ? framingIntro
-        : blendViewport(framingIntro, framingTarget, cameraProgress);
-  }, [quad, quadShots, frame, framingIntro, framingTarget, cameraProgress]);
+        ? framingCountry
+        : blendViewport(framingCountry, framingTarget, cameraProgress);
+  }, [
+    quad,
+    quadShots,
+    frame,
+    framingCountry,
+    framingTarget,
+    cameraProgress,
+  ]);
   const intro = spring({ frame, fps, config: { damping: 18, stiffness: 90 } });
   // 开场：标题卡随开场白淡出（没有开场白时按旧逻辑常驻），中间逐府解说段
   // 不让它盖在地图上。

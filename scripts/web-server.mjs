@@ -1151,13 +1151,30 @@ const server = http.createServer(async (req, res) => {
       );
       // 4 分运镜：默认框、规整后的 4 个框、以及整张全图的投影路径。
       // 预览在 quad 模式下用 countryPaths 画底图，框就画在这套坐标里。
+      // 这里刻意仍传**未缩放**的 introViewport：4 个分区框、countryPaths、
+      // countryLabels 的坐标语义不能随「全图溢出值」漂移。
       const quad = resolveQuadCamera(body, safeArea, introViewport);
+      // 「全图溢出值」只派生一份开场 / 片尾用的全图视口，供前端展示调整后的
+      // zoom 与溢出范围。基准 introViewport 保持原样。
+      const countryOverflow = framingModule.normalizeCountryOverflow(
+        body.framing?.countryOverflow,
+      );
+      const countryViewport = framingModule.applyCountryOverflow(
+        introViewport,
+        countryOverflow,
+      );
       // Path data is produced by the same projection the render uses, so what
       // the browser draws is pixel-for-pixel what Remotion will draw.
       json(res, 200, {
         options,
         viewport,
         introViewport: framingSummary(introViewport),
+        countryViewport: framingSummary(countryViewport),
+        countryOverflow,
+        countryOverflowBox:
+          quad && quad.cameraMode === "quad" && countryViewport !== introViewport
+            ? framingModule.projectBounds(countryViewport, provinceGeoJson)
+            : undefined,
         paths: framingModule.projectFeatures(viewport, provinceGeoJson),
         countryPaths:
           quad && quad.cameraMode === "quad"

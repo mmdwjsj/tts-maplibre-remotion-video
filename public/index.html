@@ -1821,6 +1821,27 @@
               <option value="false">关闭（全片固定镜头）</option>
             </select>
           </div>
+
+          <!-- 全图溢出值（2026-12-07）：在 fitExtent 算好的「泰国整体图」基础上
+               继续等比放大 / 缩小。正数放大（镜头更靠近地图、地图溢出画面），
+               负数缩小（拉远、留白更多），0 = 保持自动结果、成片逐帧不变。
+               只作用于开场 / 片尾的全图镜头；数据驱动取景、手动取景与 4 分运镜
+               的 4 个分区镜头都不受影响。 -->
+          <div class="field">
+            <label
+              for="countryOverflow"
+              title="countryOverflow：全图溢出值（%）。正数放大（镜头更靠近地图），负数缩小；0 = 保持自动取景结果。只作用于开场 / 片尾的泰国整体图，不影响排名取景与 4 分运镜的分区镜头。"
+              >全图溢出值（%）：<span id="countryOverflowValue" class="mono">0</span></label
+            >
+            <input
+              id="countryOverflow"
+              type="number"
+              min="-90"
+              max="400"
+              step="5"
+              value="0"
+            />
+          </div>
         </div>
 
         <div id="manualFraming" class="field-grid cols-3" style="display: none">
@@ -2062,6 +2083,13 @@
       const zoomPercent = Number($("#zoomDistance").value);
       framing.zoomDistance =
         Math.min(Math.max(Number.isFinite(zoomPercent) ? zoomPercent : 100, 25), 400) / 100;
+
+      // 全图溢出值：百分数，正数放大 / 负数缩小，只作用于开场片尾全图。
+      // 始终显式传，0 = 保持 fitExtent 算好的结果，成片逐帧不变。
+      const overflowPct = Number($("#countryOverflow").value);
+      framing.countryOverflow = Number.isFinite(overflowPct)
+        ? Math.min(Math.max(overflowPct, -90), 400)
+        : 0;
 
       if ($("#cameraMove").value !== "") {
         framing.cameraMove = $("#cameraMove").value === "true";
@@ -2312,7 +2340,12 @@
           : "");
     };
 
-    const renderFramingInfo = (viewport, introViewport) => {
+    const renderFramingInfo = (
+      viewport,
+      introViewport,
+      countryViewport,
+      countryOverflow,
+    ) => {
       const rows = [
         [
           "取景模式",
@@ -2347,6 +2380,18 @@
                 Math.abs(introViewport.zoom - viewport.zoom) > 0.01
               ? `全图 zoom ${Number(introViewport.zoom).toFixed(2)} → 取景 zoom ${viewport.zoom.toFixed(2)}（开局 0.5s 起推进，第一个名次「第 N 名」念完停住）`
               : "起止一致，无需移动",
+        ],
+        [
+          "片头/片尾全图",
+          countryViewport
+            ? `zoom ${Number(countryViewport.zoom).toFixed(2)}（自动 ${Number(
+                introViewport?.zoom ?? countryViewport.zoom,
+              ).toFixed(2)}${
+                countryOverflow === 0
+                  ? "，溢出 0 未调整"
+                  : `，溢出 ${countryOverflow > 0 ? "+" : ""}${countryOverflow}%，仅开场/片尾全图生效`
+              }）`
+            : `zoom ${Number(introViewport?.zoom ?? viewport.zoom).toFixed(2)}`,
         ],
         [
           "画面横跨经度",
@@ -3251,6 +3296,32 @@
         ? `<rect class="safe-core" x="${coreBox.x0}" y="${coreBox.y0}" ` +
           `width="${Math.max(0, coreBox.x1 - coreBox.x0)}" height="${Math.max(0, coreBox.y1 - coreBox.y0)}"></rect>`
         : "";
+      // 「全图溢出值」的可视化：服务端按调整后的全图视口算出的整张泰国外接框。
+      // 正数放大时这个框超出画布（被 viewBox 裁掉），正是「溢出」的字面效果；
+      // 负数缩小时它比核心框小。只画一层橙色虚线提示，4 个分区框坐标不受影响。
+      const overflowBox = payload.countryOverflowBox;
+      const overflowLayerSvg =
+        quadOn && Array.isArray(overflowBox) && overflowBox.length === 2
+          ? (() => {
+              const [[x0, y0], [x1, y1]] = overflowBox.map((pt) =>
+                (Array.isArray(pt) ? pt : []).map((v) => Number(v) || 0),
+              );
+              const pct = Number(payload.countryOverflow) || 0;
+              const labelX = Math.min(Math.max(x0 + 10, 20), width - 420);
+              const labelY = Math.min(Math.max(y0 + 36, 50), height - 20);
+              return (
+                `<g class="overflow-layer" pointer-events="none">` +
+                // 用实线：页面里的分区虚线样式只允许 4 分运镜框使用
+                // （安全区测试有唯一性断言），这里靠橙色 + 线宽区分。
+                `<rect x="${x0}" y="${y0}" width="${Math.max(0, x1 - x0)}" ` +
+                `height="${Math.max(0, y1 - y0)}" rx="6" fill="none" ` +
+                `stroke="#F56127" stroke-width="4" opacity="0.85"></rect>` +
+                `<text x="${labelX}" y="${labelY}" font-size="26" font-weight="700" ` +
+                `fill="#F56127">片头/片尾全图 溢出 ${pct > 0 ? "+" : ""}${pct}%</text>` +
+                `</g>`
+              );
+            })()
+          : "";
       // 标题三行 / 白条带 / 附言与成片同源：条带中心落在核心框顶部往下 1/3
       // 处，整组按服务端下发的 titleLayout 画进 SVG（见 titleSvg），不再用旧的
       // 单行 HTML 浮层。改四边参数时标题跟着核心框一起走。
@@ -3283,7 +3354,8 @@
           ? safeAreaOverlaySvg(safeArea, viewport.stage)
           : "") +
         coreFrame +
-        (quadOn && zoneRects ? zoneLayerSvg() : "");
+        (quadOn && zoneRects ? zoneLayerSvg() : "") +
+        overflowLayerSvg;
 
       // 未手动接管时，把服务端当前生效的四边回填到右侧输入框。
       syncCoreMarginsFromSafeArea(safeArea);
@@ -3309,7 +3381,12 @@
         `橙红实线是唯一的核心框（四边在预览图右侧调整），` +
         `安全区遮罩打开后叠加四分区压暗带` +
         platformNote;
-      $("#framingInfo").innerHTML = renderFramingInfo(viewport, introViewport);
+      $("#framingInfo").innerHTML = renderFramingInfo(
+        viewport,
+        introViewport,
+        payload.countryViewport,
+        Number(payload.countryOverflow) || 0,
+      );
       renderSafeAreaInfo(safeArea, labelAudit);
       if (quadOn) {
         const ratioText = $("#zoneRatio").value.trim() || "9:15";
@@ -3989,6 +4066,7 @@
       "#subjectOffsetX",
       "#zoomDistance",
       "#cameraMove",
+      "#countryOverflow",
       "#manualLon",
       "#manualLat",
       "#manualZoom",
@@ -4011,6 +4089,9 @@
     });
     $("#zoomDistance").addEventListener("input", () => {
       $("#zoomDistanceValue").textContent = `${$("#zoomDistance").value}%`;
+    });
+    $("#countryOverflow").addEventListener("input", () => {
+      $("#countryOverflowValue").textContent = $("#countryOverflow").value;
     });
 
     // 发布平台 / 发布描述 / 安全区遮罩开关：改了立即重算取景预览（含安全区）。
