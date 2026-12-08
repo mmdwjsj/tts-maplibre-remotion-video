@@ -5,6 +5,7 @@
  *  3. 标题只活到开场白说完为止。
  */
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -12,8 +13,10 @@ import {
   CAMERA_START_DELAY_SECONDS,
   CLOSING_HOLD_SECONDS,
   FINALE_PAUSE_SECONDS,
+  closingDelaySeconds,
   finaleHoldSeconds,
   findRevealedSegmentIndex,
+  resolveFinalHoldSeconds,
 } from '../../src/timeline/buildTimeline.ts';
 
 const FPS = 30;
@@ -261,6 +264,63 @@ test('片尾停留：5 个府给 4.5 秒，随府数增长并封顶 8 秒', () =
   // 非法输入退化成最短一档，不产生 NaN 时长。
   assert.ok(Number.isFinite(finaleHoldSeconds(0)));
   assert.ok(Number.isFinite(finaleHoldSeconds(Number.NaN)));
+});
+
+/* -------------------------------------------------------------------------- *
+ * 片尾停留 × 结束语：解耦 gap，让「片尾全部展示」从 0 秒起独立生效
+ * -------------------------------------------------------------------------- */
+
+test('片尾停留：有结束语时不再被 gap 兜底，页面值从 0 起真实生效', () => {
+  // 旧行为是 max(gap, finaleHold)：gap=2 时把值从 2 调到 0 完全没反应。
+  assert.equal(resolveFinalHoldSeconds(0, 2, true), 0);
+  assert.equal(resolveFinalHoldSeconds(0.5, 2, true), 0.5);
+  assert.equal(resolveFinalHoldSeconds(1.5, 2, true), 1.5);
+  // 调大同样生效。
+  assert.equal(resolveFinalHoldSeconds(6.5, 2, true), 6.5);
+  // 同一个 finaleHold，gap 怎么变都不该改变片尾停留。
+  assert.equal(resolveFinalHoldSeconds(0.5, 10, true), 0.5);
+});
+
+test('片尾停留：无结束语时保留 max(gap, finaleHold) 兜底，逐帧不变', () => {
+  assert.equal(resolveFinalHoldSeconds(0, 2, false), 2);
+  assert.equal(resolveFinalHoldSeconds(0.5, 2, false), 2);
+  assert.equal(resolveFinalHoldSeconds(3, 2, false), 3);
+  assert.equal(resolveFinalHoldSeconds(0, 0, false), 0);
+});
+
+test('片尾停留：非法值不产生 NaN / 负时长', () => {
+  for (const bad of [Number.NaN, undefined, null, -5, Infinity, 'x']) {
+    const hold = resolveFinalHoldSeconds(bad, 2, true);
+    assert.ok(Number.isFinite(hold) && hold >= 0, `非法 finaleHold 应回落到 0，收到 ${hold}`);
+  }
+  assert.equal(resolveFinalHoldSeconds(0.5, Number.NaN, false), 0.5);
+});
+
+test('结束语停顿：closingDelaySeconds 用的是解耦后的停留值', () => {
+  const gap = 2;
+  const hold = resolveFinalHoldSeconds(0.5, gap, true);
+  // 0.6s 空拍 + 0.5s 展示 = 1.1s，不再是旧版的 2.6s。
+  assert.equal(closingDelaySeconds(hold), 1.1);
+  assert.equal(
+    closingDelaySeconds(resolveFinalHoldSeconds(0, gap, true)),
+    FINALE_PAUSE_SECONDS,
+  );
+  assert.equal(closingDelaySeconds(resolveFinalHoldSeconds(6.5, gap, true)), 7.1);
+});
+
+test('接线：服务端走共享函数，页面标注新语义', () => {
+  const server = readFileSync(new URL('../../scripts/web-server.mjs', import.meta.url), 'utf8');
+  assert.ok(
+    /resolveFinalHoldSeconds\(finaleHold,\s*gap,\s*Boolean\(closing\)\)/.test(server),
+    '服务端应把 closing 状态传给共享的 resolveFinalHoldSeconds',
+  );
+  assert.ok(
+    /closing\s*\?\s*finaleHold\s*:\s*Math\.max\(gap,\s*finaleHold\)/.test(server),
+    '模块加载失败时的回退也应区分有无结束语',
+  );
+  const page = readFileSync(new URL('../../public/index.html', import.meta.url), 'utf8');
+  assert.ok(/不受解说间隔限制/.test(page));
+  assert.ok(/id="finaleHold"[\s\S]{0,200}step="0\.1"/.test(page));
 });
 
 test('片尾停留：真的写进时间轴，末段是「全部读数一起展示」的窗口', () => {

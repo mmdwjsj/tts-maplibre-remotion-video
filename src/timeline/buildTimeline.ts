@@ -146,6 +146,28 @@ export const CLOSING_HOLD_SECONDS = 1.5;
 export const closingDelaySeconds = (finaleHold: number): number =>
   FINALE_PAUSE_SECONDS + Math.max(0, finaleHold);
 
+/**
+ * 片尾「全部读数一起展示」实际停留多少秒。
+ *
+ * 有结束语时这段停留**就是**结束语前的那段静音（见
+ * {@link closingDelaySeconds}）：网页「片尾全部展示」要能独立把它调大调小，
+ * 所以直接采用用户值，不再被各排名解说间隔 `gap` 兜底。否则 `gap = 2` 时
+ * 把滑块从 2 调到 0 完全没反应，用户以为参数坏了。`gap` 只管解说节奏，
+ * 不该反过来锁死片尾。
+ *
+ * 没有结束语时片尾是视频最后一幕，太短会让刚亮起的 #1 读数一闪而过，
+ * 所以保留 `max(gap, finaleHold)` 的兜底——这条分支与旧版逐帧一致。
+ */
+export const resolveFinalHoldSeconds = (
+  finaleHold: number,
+  gap: number,
+  hasClosing: boolean,
+): number => {
+  const hold = Number.isFinite(finaleHold) ? Math.max(0, finaleHold) : 0;
+  const lineGap = Number.isFinite(gap) ? Math.max(0, gap) : 0;
+  return hasClosing ? hold : Math.max(lineGap, hold);
+};
+
 export type VideoTimeline = {
   introFrames: number;
   /**

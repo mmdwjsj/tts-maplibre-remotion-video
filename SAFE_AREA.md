@@ -187,10 +187,13 @@ TikTok 与抖音布局也不同。** 上线前请用目标机型的客户端截�
   `timeline.finaleAt = finalStart + FINALE_PAUSE_SECONDS`（0.6s ≈ 18 帧），
   这段间隔里地图上没有任何文字，入场弹簧也比逐府弹出更柔
   （damping 20 / stiffness 85），消失与出现之间不再是同一帧的闪切。
-  片尾时长由 `finaleHoldSeconds(府数)` 决定（5 府 = 4.5s，封顶 8s），
-  生成请求里的 `finaleHold` 可覆盖；它不会短于句间停顿 `gap`，且空拍
-  加在停留之外——服务端把 `FINALE_PAUSE_SECONDS` 计入 `videoDuration`，
-  停顿不吃读数时间。府的**点亮填充**与读数显隐分开计算：填充只看 `revealAt`
+  片尾时长默认由 `finaleHoldSeconds(府数)` 决定（5 府 = 4.5s，封顶 8s），
+  生成请求里的 `finaleHold` 可覆盖。**有结束语时** `resolveFinalHoldSeconds`
+  直接采用这个值（从 0 秒起都生效），它同时就是「最后一名念完 → 结束语开口」
+  的静音长度，不受句间停顿 `gap` 限制；**无结束语时**仍取
+  `max(gap, finaleHold)` 兜底，保证片尾最后一幕不短于一拍、旧版成片逐帧不变。
+  空拍 `FINALE_PAUSE_SECONDS` 加在停留之外，停顿不吃读数时间。
+  府的**点亮填充**与读数显隐分开计算：填充只看 `revealAt`
   （`litIdSet`），读数按 `[revealAt, hideAt)` 窗口渲染（`inFinale` 判断
   `allAt`）。`readouts` 列表**不随当前帧裁剪**——落位在整份排名上按名次
   顺序计算，中途消失再回来都落在同一像素。

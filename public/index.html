@@ -1683,15 +1683,17 @@
           </div>
 
           <!-- 片尾「全部读数一起展示」的停留时间。读数现在逐府出现、说完就
-               消失，完整榜单只在最后一刻凑齐，所以这一项单独给时间。 -->
+               消失，完整榜单只在最后一刻凑齐，所以这一项单独给时间。
+               有结束语时它同时也是「最后一名念完 → 结束语开口」之间的静音，
+               独立生效，不受「各排名解说间隔」限制；留空则按府数自动算。 -->
           <div class="field">
-            <label for="finaleHold">片尾全部展示（秒）</label>
+            <label for="finaleHold">片尾全部展示（秒）<span class="label-note">（不受解说间隔限制）</span></label>
             <input
               id="finaleHold"
               type="number"
               min="0"
               max="20"
-              step="0.5"
+              step="0.1"
               value="0.5"
               placeholder="自动（按府数）"
             />

@@ -1559,16 +1559,20 @@ const server = http.createServer(async (req, res) => {
       const { width, height } = parseResolution(body.resolution);
       const duration = spokenDuration;
       // The readouts now show one at a time and only the closing beat presents
-      // the complete ranking, so that final shot needs real reading time: it
-      // used to get the inter-line gap (~1.5s) because earlier the numbers had
-      // already accumulated on screen. `finaleHoldSeconds` scales with the
-      // number of provinces (5 → 4.5s, capped at 8s) and never goes below the
-      // per-line gap, so the #1 reveal is always visible for a beat.
+      // the complete ranking, so that final shot needs real reading time. The
+      // page value wins; leave it empty and it scales with the province count
+      // (5 → 4.5s, capped at 8s).
       const finaleHold =
         Number.isFinite(Number(body.finaleHold)) && body.finaleHold !== undefined && body.finaleHold !== null && body.finaleHold !== ""
           ? Math.max(0, Number(body.finaleHold))
           : (timelineModule?.finaleHoldSeconds?.(ranked.length) ?? 1.5);
-      const finalHoldSeconds = Math.max(gap, finaleHold);
+      // 有结束语时这段停留**就是**结束语前的静音，必须能被网页「片尾全部展示」
+      // 独立调大调小：原来取 max(gap, finaleHold)，gap=2 时把值调到 2 以下
+      // 完全没有反应。`gap` 只管各排名之间的解说节奏，不该反过来锁死片尾。
+      // 无结束语时片尾是最后一幕，保留兜底，与旧版逐帧一致。
+      const finalHoldSeconds = timelineModule?.resolveFinalHoldSeconds
+        ? timelineModule.resolveFinalHoldSeconds(finaleHold, gap, Boolean(closing))
+        : (closing ? finaleHold : Math.max(gap, finaleHold));
       // The closing shot is preceded by a silent beat (readouts leave → empty map
       // → whole ranking returns), which is added on top of the reading time so
       // the pause never shortens the hold. Same constant the timeline uses, so
