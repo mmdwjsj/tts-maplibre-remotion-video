@@ -267,6 +267,23 @@
       margin: 0;
       text-align: center;
     }
+    /* 「片尾不显示数值」复选框：与「读数字号倍率」并排，覆盖全局 input{width:100%}。 */
+    .finale-hide-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .finale-hide-field input[type="checkbox"] {
+      width: 15px;
+      min-width: 0;
+      height: 15px;
+      margin: 0;
+      flex: 0 0 auto;
+      cursor: pointer;
+    }
 
     /* 覆盖全局 input { width: 100% }，复选框只占自身尺寸。 */
     .picker-panel input[type="checkbox"] {
@@ -1386,6 +1403,16 @@
           读数字号倍率
           <input id="labelScale" data-title-input type="number" min="0.5" max="4" step="0.1" value="2" title="1 = 原始大小，2 = 放大一倍；整套标尺等比放大" aria-label="读数字号倍率" />
         </label>
+
+        <!-- 片尾整体图「不显示数值」：解说全部念完、镜头回到整张泰国全图后，
+             十个读数会一起回来停留到片尾。勾选时那一段只留两位排名编号 + 府名
+             做定位，数值 / 单位那一行不画；逐个解说段、开场、4 分运镜分区镜头
+             与 TTS 播报都不受影响。预览 SVG 是静态落位图、要用来拖拽微调读数，
+             仍画完整读数，只在取景信息里加一行提示。默认勾选（片尾默认干净）。 -->
+        <label class="finale-hide-field" for="hideFinaleValues" title="片尾回到泰国整体图时，隐藏排名府上的数值 / 单位，只保留编号与府名；逐个解说时照常显示">
+          <input id="hideFinaleValues" type="checkbox" checked />
+          片尾不显示数值
+        </label>
       </div>
 
       <datalist id="provinceEnOptions"></datalist>
@@ -2345,6 +2372,7 @@
       introViewport,
       countryViewport,
       countryOverflow,
+      hideFinaleValues,
     ) => {
       const rows = [
         [
@@ -2392,6 +2420,12 @@
                   : `，溢出 ${countryOverflow > 0 ? "+" : ""}${countryOverflow}%，仅开场/片尾全图生效`
               }）`
             : `zoom ${Number(introViewport?.zoom ?? viewport.zoom).toFixed(2)}`,
+        ],
+        [
+          "片尾读数",
+          hideFinaleValues
+            ? "整体图只留编号 + 府名，数值 / 单位不显示（预览仍画完整读数）"
+            : "整体图显示完整读数（含数值 / 单位）",
         ],
         [
           "画面横跨经度",
@@ -2723,6 +2757,32 @@
         });
       },
     );
+
+    /* ------------------------------------------------------------------ *
+     * 片尾整体图「不显示数值」开关
+     *
+     * 只认布尔：默认勾选（片尾隐藏数值 / 单位，只留编号与府名）。它不改变
+     * 预览 SVG 里的读数（静态落位图还要拖拽微调），所以服务端只在取景信息
+     * 里回一行提示，预览画面逐帧不变；但开关状态仍随预览 / 生成请求一起
+     * 上送，保证成片与页面、时间轴回查看到的是同一份值。
+     * ------------------------------------------------------------------ */
+    const HIDE_FINALE_VALUES_KEY = "thailand-ranking.hide-finale-values.v1";
+    // 缺省（没存过）= true，即片尾默认干净；只有显式存过 "false" 才恢复旧效果。
+    const hideFinaleValuesInput = $("#hideFinaleValues");
+    hideFinaleValuesInput.checked =
+      readStored(HIDE_FINALE_VALUES_KEY, "true") !== "false";
+    /** 预览与生成请求共用的片尾开关状态。 */
+    const hideFinaleValuesState = () => ({
+      hideFinaleValues: hideFinaleValuesInput.checked,
+    });
+    hideFinaleValuesInput.addEventListener("change", () => {
+      writeStored(
+        HIDE_FINALE_VALUES_KEY,
+        String(hideFinaleValuesInput.checked),
+      );
+      // 取景信息里的提示行要跟着更新（预览读数本身不变）。
+      scheduleFramingPreview();
+    });
 
     /* ------------------------------------------------------------------ *
      * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 白色条带不透明度 + 附言三行 +
@@ -3386,6 +3446,7 @@
         introViewport,
         payload.countryViewport,
         Number(payload.countryOverflow) || 0,
+        payload.hideFinaleValues === true,
       );
       renderSafeAreaInfo(safeArea, labelAudit);
       if (quadOn) {
@@ -3417,6 +3478,9 @@
             ...quadState(),
             // 显示列：预览读数按这组开关画，成片用同一份。
             displayColumns: displayColumnsState(),
+            // 片尾整体图「不显示数值」：服务端规整后回显到取景信息提示；
+            // 预览 SVG 仍画完整读数（要用来拖拽微调），不按开关裁剪。
+            ...hideFinaleValuesState(),
             // 标题三行 + 附言三行 + 片头「单位」+ 与标题间距：预览按服务端
             // 算出的同一份版面画（含单位块的位移与字号）。
             ...titleState(),
@@ -4484,6 +4548,9 @@
           rankings: data,
           // 显示列：成片读数与预览完全同源。
           displayColumns: displayColumnsState(),
+          // 片尾整体图「不显示数值」：与预览请求同一份勾选状态，成片按它
+          // 在片尾隐去数值 / 单位行（逐个解说段不受影响）。
+          ...hideFinaleValuesState(),
         };
 
         $("#outputName").value = payload.outputName;

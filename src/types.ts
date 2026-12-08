@@ -193,6 +193,18 @@ export type ProjectData = {
    */
   labelScale?: number | string;
   /**
+   * 片尾整体图「不显示数值」（2026-12-07）：网页「1 / 排名数据」工具条的
+   * 复选框。解说全部念完、镜头拉回整张泰国全图后，读数会一起回来停留到片尾；
+   * 为 true 时那段只保留两位排名编号 + 府名做定位，隐藏数值 / 单位共用的
+   * `value` 一行。逐个解说段、开场、4 分运镜分区镜头、TTS 播报全都不受影响；
+   * 预览 SVG 仍画完整读数（要用来拖拽微调），只在取景信息里加提示。
+   *
+   * 缺省 / 非布尔 = false（片尾照常显示数值，逐帧不变）；网页复选框默认
+   * 勾选，提交时明确带 true。规整与按行过滤见 labelPlacement.ts 的
+   * `normalizeHideFinaleValues` / `visibleLabelLines`。
+   */
+  hideFinaleValues?: boolean;
+  /**
    * Development-only switch for the safe-area overlay. It is **never** written
    * into the production render props, so an exported MP4 can never contain the
    * debug mask, borders or coordinate labels.

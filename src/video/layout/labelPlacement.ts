@@ -634,6 +634,69 @@ export const resolveLabelLayout = (
   return {...scaled, hitBox: hit.box, hitAnchorY: hit.anchorY};
 };
 
+/* -------------------------------------------------------------------------- *
+ * 片尾整体图「不显示数值」（网页「1 / 排名数据」工具条的开关，2026-12-07）
+ *
+ * 解说全部念完、镜头拉回整张泰国全图后（渲染端 `frame >= finaleAt`，即
+ * `inFinale`），十个排名府的读数会一起回来并停留到片尾。这个开关让那一段
+ * **只保留两位排名编号 + 府名做定位**，隐藏「数值 / 单位」那一行。
+ *
+ * 为什么只藏 `value` 一行就够：`buildLabelText` 把数值与单位拼成同一个
+ * `value` 字符串，`buildLayout` 里 `c.value || c.unit` 才 push 出 `"value"`
+ * 这一行 —— 数值和单位本来就是同一行。所以隐藏它 = 同时不画数值和单位，
+ * 而 `rank` / `provinceTh` / `provinceEn` 三行照常。
+ *
+ * ⚠️ 只在**画文字**时按行过滤，绝不改 `resolveLabelLayout` / `placeLabel`：
+ * 片尾与逐个解说段共用同一份 `placements`（按名次顺序一次算好），改行序列
+ * 会连带改块高 / 锚点 / 避让，读数会跳位。这里跳过一行 `<text>`，编号与府名
+ * 仍落在原来的像素上；逐个解说段（inFinale=false）与开关关闭时逐帧不变。
+ *
+ * 预览 SVG 是静态落位图、还要用来拖拽微调读数，所以按用户拍板**仍画完整
+ * 读数**，只在取景信息里加一行提示；这里不参与预览绘制。
+ * -------------------------------------------------------------------------- */
+
+/** 片尾开关字段缺省值：字段缺席时片尾照常显示数值（逐帧不变，见下方规整）。 */
+export const DEFAULT_HIDE_FINALE_VALUES = false;
+
+/** 片尾整体图要隐藏的行：数值与单位共用 `value` 这一行。 */
+export const FINALE_HIDDEN_LINE_KEYS: readonly LabelLineKey[] = ["value"];
+
+/**
+ * 规整「片尾不显示数值」开关：只认真正的布尔值，其余（缺省 / 字符串 /
+ * 数字 / null）一律回落 `DEFAULT_HIDE_FINALE_VALUES`（= 显示，逐帧不变）。
+ *
+ * 网页复选框默认勾选 = 隐藏，提交时明确带上 `hideFinaleValues: true`，所以
+ * 从网页生成的成片默认片尾干净；而老 render props / 不带该字段的请求仍保持
+ * 旧效果，符合项目一贯的「字段缺席逐帧不变」。
+ */
+export const normalizeHideFinaleValues = (raw: unknown): boolean =>
+  typeof raw === "boolean" ? raw : DEFAULT_HIDE_FINALE_VALUES;
+
+/** 一行读数在当前帧是否要画：只在片尾 + 开关打开时隐去数值/单位行。 */
+export const isLabelLineVisible = (
+  key: LabelLineKey,
+  inFinale: boolean,
+  hideFinaleValues: boolean,
+): boolean =>
+  !(
+    inFinale &&
+    hideFinaleValues &&
+    FINALE_HIDDEN_LINE_KEYS.includes(key)
+  );
+
+/**
+ * 返回当前帧真正要画的行（保持原顺序 / 原 baseline，只是少一行）。
+ * 渲染端、静态断言与测试共用这一份口径；非片尾或开关关闭时原样返回。
+ */
+export const visibleLabelLines = (
+  lines: LabelLine[],
+  inFinale: boolean,
+  hideFinaleValues: boolean,
+): LabelLine[] =>
+  inFinale && hideFinaleValues
+    ? lines.filter((line) => !FINALE_HIDDEN_LINE_KEYS.includes(line.key))
+    : lines;
+
 /**
  * 排名数值显示为文本时允许的最多小数位。
  *

@@ -17,6 +17,7 @@
     "test:safe-area": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/safearea/safe-area.test.mjs",
     "test:quad": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/quad/quad-camera.test.mjs",
     "test:title": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/title/title-layout.test.mjs",
+    "test:finale-hide-values": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/title/finale-hide-values.test.mjs",
     "data:thai-names": "node scripts/data/fill-thai-names.mjs",
     "validate:data": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/validate-data.mjs"
   },

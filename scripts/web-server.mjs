@@ -1090,6 +1090,13 @@ const server = http.createServer(async (req, res) => {
       const labelScale = labelPlacementModule
         ? labelPlacementModule.normalizeLabelScale(body.labelScale)
         : 1;
+      // 片尾整体图「不显示数值」：与网页复选框同源规整（只认真布尔，
+      // 缺省 false = 片尾照常显示数值，逐帧不变）。预览端只把规整值回显
+      // 到取景信息提示、仍画完整读数；生成端把它写进 render props，
+      // 由 ThailandMap 在片尾隐去数值 / 单位行。
+      const hideFinaleValues = labelPlacementModule
+        ? labelPlacementModule.normalizeHideFinaleValues(body.hideFinaleValues)
+        : false;
       const labelLayout = labelPlacementModule
         ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
@@ -1226,6 +1233,9 @@ const server = http.createServer(async (req, res) => {
         labelStyle: labelStyle(labelScale),
         // 回显服务端实际生效的显示列，方便核对预览用的行序列。
         displayColumns: displayColumns ?? undefined,
+        // 片尾整体图「不显示数值」的规整值：前端取景信息据此加提示行。
+        // 预览 SVG 的 labels / countryLabels 仍是完整读数，不受它裁剪。
+        hideFinaleValues,
         // 回显实际生效的读数字号倍率（1 = 原始，2 = 放大一倍）。
         labelScale,
         // 标题三行 + 40% 白条带 + 附言三行的完整版面：预览照这份画，
@@ -1410,6 +1420,13 @@ const server = http.createServer(async (req, res) => {
       const labelScale = labelPlacementModule
         ? labelPlacementModule.normalizeLabelScale(body.labelScale)
         : 1;
+      // 片尾整体图「不显示数值」：与网页复选框同源规整（只认真布尔，
+      // 缺省 false = 片尾照常显示数值，逐帧不变）。预览端只把规整值回显
+      // 到取景信息提示、仍画完整读数；生成端把它写进 render props，
+      // 由 ThailandMap 在片尾隐去数值 / 单位行。
+      const hideFinaleValues = labelPlacementModule
+        ? labelPlacementModule.normalizeHideFinaleValues(body.hideFinaleValues)
+        : false;
       const labelLayout = labelPlacementModule
         ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
@@ -1735,6 +1752,8 @@ const server = http.createServer(async (req, res) => {
         scriptReordered: scriptOrder?.reordered === true,
         // 显示列：回查这次成片读数实际画了哪几行（默认 = 泰文名/数值/单位）。
         displayColumns: displayColumns ?? null,
+        // 片尾整体图「不显示数值」：回查这次成片是否隐藏了片尾数值 / 单位。
+        hideFinaleValues,
         // 读数字号倍率：回查这次成片实际用的放大倍数（1 = 原始大小）。
         labelScale,
         // 语音时序来源：per-line = 每行音频真实时长（精确）；estimated = 整段
@@ -1913,6 +1932,10 @@ const server = http.createServer(async (req, res) => {
           unit: String(body.unit ?? ""),
           // 显示列：与预览请求同一份勾选状态，渲染端按它决定读数画哪几行。
           ...(displayColumns ? { displayColumns } : {}),
+          // 片尾整体图「不显示数值」：与预览同源的规整布尔值。渲染端
+          // ThailandMap 只在片尾（frame >= finaleAt）隐去数值 / 单位行，
+          // 逐个解说段与开场逐帧不变；缺省 false 时成片完全不变。
+          hideFinaleValues,
           locale: "th",
           rankings: body.rankings,
           // The opening line is narrated, so it lives in audioSegments rather

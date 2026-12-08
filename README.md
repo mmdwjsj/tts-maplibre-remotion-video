@@ -130,6 +130,22 @@ JSON 示例位于 `public/data/rankings.json`。Excel 使用相同列名，可�
 
 > 显示列**只管画面读数**，不改解说文案、TTS、timeline 与视频时长。
 
+### 片尾整体图不显示数值（2026-12-07）
+
+「1 / 排名数据」工具条「读数字号倍率」右侧新增复选框 **片尾不显示数值**，**默认勾选**。
+
+解说全部念完、镜头拉回整张泰国全图后（`frame >= timeline.finaleAt`），十个排名府的读数会一起回来并停留到片尾。勾选时那一段**只保留两位排名编号 + 府名做定位**，隐藏「数值 / 单位」那一行 —— 数值与单位在 `buildLabelText` 里本就拼成同一个 `value` 字段、`resolveLabelLayout` 里 `c.value || c.unit` 才排成同一行，所以隐藏它 = 两样都不画，而 `rank` / `provinceTh` / `provinceEn` 三行照常。取消勾选则片尾显示完整读数（改动前的效果）。
+
+作用范围严格限定：
+
+- **只作用于片尾整体图**。逐个解说段、开场、4 分运镜的分区镜头逐帧不变；TTS 播报、解说文案、timeline 与视频时长也都不变。
+- **只在画文字时按行过滤**，绝不改 `resolveLabelLayout` / `placeLabel` 的行序列、基线、块高、锚点与落位：编号与府名仍落在原来的像素上，片尾不会跳位。实现见 `src/video/layout/labelPlacement.ts` 的 `normalizeHideFinaleValues` / `visibleLabelLines`，渲染端 `ThailandMap` 只在 `inFinale` 时用它过滤要画的行。
+- **预览 SVG 仍画完整读数**：它是静态落位图、还要用来拖拽微调读数，因此 `/api/framing/preview` 只把规整后的布尔值回显，前端「取景信息」加一行提示（「片尾读数：整体图只留编号 + 府名……」），`labels` / `countryLabels` 不受裁剪。
+
+字段 `ProjectData.hideFinaleValues`、`hideFinaleValues?: boolean`。规整只认真布尔，**缺省 / 非布尔一律回落 `false`（片尾照常显示数值，逐帧不变）**；网页复选框默认勾选，提交时明确带 `true`，所以从网页生成的成片默认片尾干净，而老 render props / 不带该字段的请求保持旧效果。勾选状态存 localStorage（`thailand-ranking.hide-finale-values.v1`），同时随预览与生成请求上送，生成端写进 `renderProps.project.hideFinaleValues` 与 `timeline.json`。
+
+单测：`npm run test:finale-hide-values`（规整回落、只隐藏 `value` 行、保留行原对象/baseline 不变、非片尾与开关关闭时原样返回同一数组、四处接线静态断言、TTS 不动）。端到端静帧：中间解说帧 baseline 与开关打开 SHA256 完全一致，片尾帧两者不同 —— 打开后只剩编号 + 府名，数值/单位消失且府名位置分毫不动（`out/verify-finale-values-shown.png` / `out/verify-finale-values-hidden.png`）。
+
 ## 视频标题三行 / 白条带 / 附言三行
 
 「3 / 视频与 TTS 设置」里原来的单行「视频标题」拆成 **头 / 核心 / 次级** 三个独立输入框（各占一行、都可空），下方另加「附言」三个输入框（同样可空可删）：

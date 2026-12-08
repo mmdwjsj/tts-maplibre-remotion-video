@@ -10,9 +10,11 @@ import {
   applyLabelOffset,
   buildLabelText,
   formatRankLabel,
+  normalizeHideFinaleValues,
   normalizeLabelOffsetMap,
   placeLabel,
   resolveLabelLayout,
+  visibleLabelLines,
 } from '../layout/labelPlacement';
 import type {LabelRect} from '../layout/labelPlacement';
 
@@ -92,6 +94,10 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
     () => resolveLabelLayout(project.displayColumns, project.labelScale),
     [project.displayColumns, project.labelScale],
   );
+  // 片尾整体图「不显示数值」开关：只认布尔，缺省 false（逐帧不变）。
+  // 它只过滤下面「画哪几行文字」，不碰 labelLayout / placements —— 编号与
+  // 府名仍落在同一像素，逐个解说段也不会跳位。
+  const hideFinaleValues = normalizeHideFinaleValues(project.hideFinaleValues);
   const projection = useMemo(() => createProjection(framing), [framing]);
   const path = useMemo(() => geoPath(projection), [projection]);
   const byId = useMemo(
@@ -257,7 +263,10 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
       // 行级单位优先、项目级单位兜底，「数值 / 单位」两个开关独立生效。
       const lineText = buildLabelText(datum, project.displayColumns, project.unit);
       return <g key={key} opacity={opacity} textAnchor="middle">
-        {labelLayout.lines.map((line) => {
+        {/* 片尾整体图：开关打开时隐去数值 / 单位共用的 value 行，只留编号与
+            府名做定位。visibleLabelLines 保持其余行的原顺序 / 原 baseline，
+            落位与上屏时机都不变；逐个解说段（inFinale=false）逐帧一致。 */}
+        {visibleLabelLines(labelLayout.lines, inFinale, hideFinaleValues).map((line) => {
           // 第一行的两位编号与预览端 `buildLabelText` 同口径；保留本函数让
           // 渲染端仍自带这份文案，不依赖服务端下发的文本内容。
           const value = line.key === 'rank' ? rankLabel(datum.rank) : lineText[line.key];

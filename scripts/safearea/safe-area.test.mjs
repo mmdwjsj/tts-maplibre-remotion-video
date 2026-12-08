@@ -1707,7 +1707,14 @@ test('显示列：UI / 预览 / 成片 / timeline 四处同源', () => {
     /resolveLabelLayout\(project\.displayColumns, project\.labelScale\)/.test(mapSource),
     '渲染端要把读数字号倍率传给共享排版模块',
   );
-  assert.ok(/labelLayout\.lines\.map/.test(mapSource));
+  // 2026-12-07：片尾「不显示数值」开关上线后，渲染端不再直接
+  // `labelLayout.lines.map`，而是先用共享的 `visibleLabelLines` 按帧过滤
+  // （只在片尾 + 开关打开时隐去 value 行），再 `.map` 画文字。行序列仍来自
+  // 同一份 labelLayout，落位同源的语义不变，断言改锁这条真实接线。
+  assert.ok(
+    /visibleLabelLines\(labelLayout\.lines, inFinale, hideFinaleValues\)\.map/.test(mapSource),
+    '渲染端要按共享 labelLayout.lines 经片尾行过滤后画文字',
+  );
   assert.ok(/box: labelLayout\.box/.test(mapSource));
 
   // 服务端：规整、写进 render props 与 timeline.json，预览/审计共用同一 box。
