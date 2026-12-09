@@ -1017,6 +1017,23 @@
       font-weight: 700;
     }
 
+    /* 复选框行横排，别被 .quad-row 的竖排规则拉成两行。 */
+    .quad-row label.zone-move-field {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+
+    .quad-row label.zone-move-field input {
+      width: auto;
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
     .quad-row select,
     .quad-row input {
       width: 100%;
@@ -1062,6 +1079,20 @@
       stroke-width: 3;
       stroke-dasharray: 14 10;
       cursor: move;
+    }
+
+    /* 「移动分区框」未勾选：整层不吃鼠标事件，点击穿透到框内的读数 / 地图。
+       框仍然可见（画得更淡），只是不能拖，也不再抢 pointerdown。 */
+    .map #zoneLayer.locked,
+    .map #zoneLayer.locked * {
+      pointer-events: none;
+    }
+
+    /* 只用透明度区分锁定态：虚线样式全页只允许声明一次（安全区测试有
+       唯一性断言），这里不能重复声明该属性，连注释里也别写出属性名。 */
+    .map #zoneLayer.locked rect.zone-rect {
+      cursor: default;
+      opacity: 0.7;
     }
 
     .map .zone-group.selected rect.zone-rect {
@@ -1413,6 +1444,16 @@
           <input id="hideFinaleValues" type="checkbox" checked />
           片尾不显示数值
         </label>
+
+        <!-- 智能府级标签（两阶段，2026-12-09）：默认不勾选 = 完全沿用旧落位，
+             成片逐帧不变。勾选后单府解说与片尾全图分别用 Polylabel + 两轮候选
+             + 严格矩形覆盖检测重新落位；隐藏的列不占矩形空间，片尾隐藏数值时
+             只剩两位编号，字号恒定、放不下按最小府外面积受控溢出、编号不重叠。
+             预览在 4 分运镜全图视图叠加橙框示意，取景信息给布局统计。 -->
+        <label class="finale-hide-field" for="smartLabels" title="按府内最大内切圆中心 + 多候选矩形适配重新落位，字号固定不缩小；默认不勾选（旧效果逐帧不变）">
+          <input id="smartLabels" type="checkbox" />
+          智能府级标签
+        </label>
       </div>
 
       <datalist id="provinceEnOptions"></datalist>
@@ -1509,6 +1550,15 @@
               <input id="zoneRatio" type="text" value="9:15" spellcheck="false" />
               <div class="quad-hint" id="zoneRatioHint">
                 默认 9:15，近似适配手机屏幕
+              </div>
+            </div>
+            <div class="quad-row" id="zoneMoveRow" hidden>
+              <label class="zone-move-field" for="zoneMoveEnabled">
+                <input id="zoneMoveEnabled" type="checkbox" />
+                移动分区框
+              </label>
+              <div class="quad-hint" id="zoneMoveHint">
+                默认不勾选：框不拦截鼠标，可拖动框内读数；勾选后才能拖 4 个框和 8 个角点。
               </div>
             </div>
             <div class="quad-actions" id="zoneActions" hidden>
@@ -2375,6 +2425,7 @@
       countryViewport,
       countryOverflow,
       hideFinaleValues,
+      smartInfo,
     ) => {
       const rows = [
         [
@@ -2460,6 +2511,12 @@
         [
           "未匹配 GeoJSON",
           viewport.missingIds.length ? describeIds(viewport.missingIds) : "无",
+        ],
+        [
+          "智能府级标签",
+          smartInfo && smartInfo.finale
+            ? `开启 · 片尾 ${smartInfo.finale.count} 编号 / 碰撞 ${smartInfo.finale.collisions} / 字号 ${smartInfo.finale.fontSizeSet.join("/")} · 最大偏移 ${smartInfo.finale.maxShiftPx}px`
+            : "关闭（旧落位，逐帧不变）",
         ],
       ];
 
@@ -2589,6 +2646,8 @@
     const ZONE_RECTS_KEY = "thailand-ranking.quad-zone-rects.v2";
     const ZONE_RATIO_KEY = "thailand-ranking.quad-zone-ratio.v1";
     const ZONE_MODE_KEY = "thailand-ranking.quad-camera-mode.v1";
+    // 纯预览 UI 开关：只决定 4 个虚线框吃不吃鼠标事件，不进请求 / render props。
+    const ZONE_MOVE_KEY = "thailand-ranking.quad-zone-move.v1";
 
     /** null = 用服务端固化的默认框；数组 = 用户手动调过。 */
     let zoneRects = null;
@@ -2786,6 +2845,21 @@
       scheduleFramingPreview();
     });
 
+    /* 智能府级标签开关：默认 false（旧落位逐帧不变）。勾选后服务端按同一份
+       请求算两阶段布局，预览叠加与成片 render props 用的是同一份结果。 */
+    const SMART_LABELS_KEY = "thailand-ranking.smart-labels.v1";
+    const smartLabelsInput = $("#smartLabels");
+    smartLabelsInput.checked =
+      readStored(SMART_LABELS_KEY, "false") === "true";
+    /** 预览与生成请求共用的智能标签开关状态。 */
+    const smartLabelsState = () => ({
+      smartLabels: smartLabelsInput.checked,
+    });
+    smartLabelsInput.addEventListener("change", () => {
+      writeStored(SMART_LABELS_KEY, String(smartLabelsInput.checked));
+      scheduleFramingPreview();
+    });
+
     /* ------------------------------------------------------------------ *
      * 视频标题（头 / 核心 / 次级）+ 次级颜色 + 白色条带不透明度 + 附言三行 +
      * 与标题间隔距离 + 附言整体平移 + 六行各自的字体大小。三行都可空，空行
@@ -2958,9 +3032,16 @@
     const cameraModeValue = () =>
       $("#cameraMode").value === "quad" ? "quad" : "whole";
 
+    /* 默认不勾选：4 个框只作参照、不拦鼠标，框内读数可以直接拖。
+       勾选后整层恢复可交互（拖框体 / 8 个角点），读数退回静态展示。 */
+    const zoneMoveValue = () => $("#zoneMoveEnabled").checked === true;
+    $("#zoneMoveEnabled").checked =
+      readStored(ZONE_MOVE_KEY, "false") === "true";
+
     const syncQuadControls = () => {
       const quadOn = cameraModeValue() === "quad";
       $("#zoneRatioRow").hidden = !quadOn;
+      $("#zoneMoveRow").hidden = !quadOn;
       $("#zoneActions").hidden = !quadOn;
       const ratio = zoneRatio();
       $("#zoneRatio").classList.toggle("invalid", !ratio);
@@ -2969,9 +3050,12 @@
         : "比例非法：已解除锁定，框的长宽可自由调整";
       const state = $("#zoneState");
       if (state) {
+        const mode = zoneMoveValue()
+          ? "可拖动框 / 8 个角点"
+          : "已锁定 · 框不拦鼠标，可拖动框内读数";
         state.textContent = zoneRects
-          ? "4 个虚线框：已手动调整（点框选中，拖 8 个操作点改大小）"
-          : "4 个虚线框：默认位置（可拖动 / 调整）";
+          ? `4 个虚线框：已手动调整 · ${mode}`
+          : `4 个虚线框：默认位置 · ${mode}`;
       }
     };
 
@@ -2998,7 +3082,8 @@
           const w = r.x1 - r.x0;
           const h = r.y1 - r.y0;
           const on = i === selectedZone;
-          const handles = on
+          // 锁定状态不画 8 个角点：它们是「可调整」的视觉暗示，画了却拖不动会误导。
+          const handles = on && zoneMoveValue()
             ? ZONE_HANDLES.map(({key, x, y}) => {
                 const hx = r.x0 + w * x;
                 const hy = r.y0 + h * y;
@@ -3022,7 +3107,9 @@
         .join("");
     };
 
-    const zoneLayerSvg = () => `<g id="zoneLayer">${zoneLayerInnerSvg()}</g>`;
+    const zoneLayerSvg = () =>
+      `<g id="zoneLayer" class="${zoneMoveValue() ? "" : "locked"}">` +
+      `${zoneLayerInnerSvg()}</g>`;
 
     /** 拖框：pointer 事件直接改 SVG（不等服务端往返），松手才落库 + 重算。 */
     const setupZoneDrag = () => {
@@ -3045,6 +3132,9 @@
         if (cameraModeValue() !== "quad" || !zoneRects || event.button !== 0) {
           return;
         }
+        // 未勾选「移动分区框」：整层不吃指针事件，这里再兜一道，
+        // 保证点击直接落到下层读数 / 地图，绝不启动拖框。
+        if (!zoneMoveValue()) return;
         const zone = Number(event.target.dataset?.zone);
         if (!Number.isFinite(zone) || !zoneRects[zone]) return;
         selectedZone = zone;
@@ -3191,6 +3281,48 @@
           static: opts.static === true,
           ignoreOffset: opts.ignoreOffset === true,
         };
+      };
+
+      /**
+       * 智能标签预览叠加：只在 4 分运镜的全图编辑视图画（整体模式预览是
+       * 推近取景，坐标对不上）。服务端回显的 previewX/Y 已按同一张全图底图
+       * 投影，橙框 = 受控溢出，绿框 = 完整落在府内且满足安全距离。
+       * 画的是片尾那份「只有编号」的布局；逐个解说的读数仍用上面的旧预览。
+       */
+      const smartLabelsSvg = (previewPayload, quad) => {
+        if (
+          !quad ||
+          previewPayload.smartLabels !== true ||
+          !previewPayload.smartLabelLayout
+        ) {
+          return "";
+        }
+        const viewports = previewPayload.smartLabelLayout.viewports || [];
+        const viewport =
+          viewports.find((item) => item.key === "country") || viewports[0];
+        if (!viewport || !Array.isArray(viewport.finale?.items)) return "";
+        return viewport.finale.items
+          .map((item) => {
+            const x = Number(item.previewX);
+            const y = Number(item.previewY);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return "";
+            const left = x - Number(item.width) / 2;
+            const top = y - Number(item.height) / 2;
+            const color = item.mode === "inside" ? "#2E8B57" : "#F56127";
+            const line = (item.lines || [])[0];
+            const baseline = Number(line?.baseline) || Number(item.height) / 2;
+            const fontSize = Number(line?.fontSize) || 20;
+            return (
+              `<g opacity="0.95" pointer-events="none">` +
+              `<rect x="${left}" y="${top}" width="${item.width}" height="${item.height}" ` +
+              `fill="none" stroke="${color}" stroke-width="2" rx="3" />` +
+              `<text x="${x}" y="${top + baseline}" text-anchor="middle" ` +
+              `fill="${color}" font-size="${fontSize}" font-weight="700" ` +
+              `font-family="Kanit, sans-serif">${escapeHtml(String(item.text ?? ""))}</text>` +
+              `</g>`
+            );
+          })
+          .join("");
       };
 
       const labelSvg = (items, style) => {
@@ -3395,19 +3527,24 @@
       // 标题遮盖带已删除：渲染端不再有这条带，预览也不该画。
       map.innerHTML =
         shapes +
-        // 4 分运镜的编辑视图用整张全图：读数改用服务端按全图投影重新落位的
-        // `countryLabels`（缩到 countryLabelScale），静态展示、不可拖拽；
-        // 成片读数仍按推近取景的 `labels`，两者互不影响。
+        // 4 分运镜编辑视图用整张全图：读数按服务端全图投影重新落位（缩到
+        // countryLabelScale）。勾选「移动分区框」时静态只读、专心拖框；
+        // 不勾选时恢复可拖拽，偏移写入 labelOffsets（与整体模式共用一套，
+        // 预览和成片都生效）——这就是「框不拦鼠标后能改框里的内容」。
         (quadOn
           ? labelSvg(
               payload.countryLabels,
               scaledLabelStyle(
                 labelStyle,
                 Number(payload.countryLabelScale) || 0.6,
-                { static: true, ignoreOffset: true },
+                zoneMoveValue()
+                  ? { static: true, ignoreOffset: true }
+                  : { static: false, ignoreOffset: false },
               ),
             )
           : labelSvg(labels, labelStyle)) +
+        // 智能标签：4 分运镜全图视图叠加服务端算好的片尾编号布局（橙/绿框）。
+        smartLabelsSvg(payload, quadOn) +
         // 标题三行 + 可调透明度白条带 + 附言：与成片同源，画在读数之上（成片里
         // header 也在地图之后渲染）。
         titleLayerSvg +
@@ -3449,6 +3586,9 @@
         payload.countryViewport,
         Number(payload.countryOverflow) || 0,
         payload.hideFinaleValues === true,
+        payload.smartLabels === true
+          ? payload.smartLabelLayout?.stats ?? null
+          : null,
       );
       renderSafeAreaInfo(safeArea, labelAudit);
       if (quadOn) {
@@ -3483,6 +3623,8 @@
             // 片尾整体图「不显示数值」：服务端规整后回显到取景信息提示；
             // 预览 SVG 仍画完整读数（要用来拖拽微调），不按开关裁剪。
             ...hideFinaleValuesState(),
+            // 智能府级标签：开关状态与生成请求同源，服务端回显布局供预览叠加。
+            ...smartLabelsState(),
             // 标题三行 + 附言三行 + 片头「单位」+ 与标题间距：预览按服务端
             // 算出的同一份版面画（含单位块的位移与字号）。
             ...titleState(),
@@ -4307,6 +4449,13 @@
       syncQuadControls();
       scheduleFramingPreview();
     });
+    $("#zoneMoveEnabled").addEventListener("change", () => {
+      writeStored(ZONE_MOVE_KEY, String(zoneMoveValue()));
+      // 重拉预览：图层要重建（locked class / 8 个角点 / 读数可否拖拽）。
+      selectedZone = -1;
+      syncQuadControls();
+      scheduleFramingPreview();
+    });
     $("#zoneRatio").addEventListener("input", () => {
       writeStored(ZONE_RATIO_KEY, $("#zoneRatio").value);
       const ratio = zoneRatio();
@@ -4553,6 +4702,8 @@
           // 片尾整体图「不显示数值」：与预览请求同一份勾选状态，成片按它
           // 在片尾隐去数值 / 单位行（逐个解说段不受影响）。
           ...hideFinaleValuesState(),
+          // 智能府级标签：与预览请求同一份勾选状态，服务端把布局写进 render props。
+          ...smartLabelsState(),
         };
 
         $("#outputName").value = payload.outputName;

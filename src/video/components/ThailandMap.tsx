@@ -17,6 +17,15 @@ import {
   visibleLabelLines,
 } from '../layout/labelPlacement';
 import type {LabelRect} from '../layout/labelPlacement';
+import {
+  SMART_FONT_FAMILY,
+  SMART_FONT_WEIGHT,
+  normalizeSmartLabels,
+  normalizeSmartLabelLayout,
+  pickSmartViewport,
+  smartStageOf,
+} from '../layout/smartLabelLayout';
+import {ensureKanitFonts} from '../fonts';
 
 type Props = {
   geojson: ThailandGeoJson;
@@ -98,6 +107,22 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
   // 它只过滤下面「画哪几行文字」，不碰 labelLayout / placements —— 编号与
   // 府名仍落在同一像素，逐个解说段也不会跳位。
   const hideFinaleValues = normalizeHideFinaleValues(project.hideFinaleValues);
+  // 智能府级标签（两阶段）。开关关闭时下面全部为 null，绘制走原路径，
+  // 逐帧不变；打开时只加载服务端算好的布局，不在渲染端重跑几何搜索。
+  const smartOn = normalizeSmartLabels(project.smartLabels);
+  const smartLayout = useMemo(
+    () => (smartOn ? normalizeSmartLabelLayout(project.smartLabelLayout) : null),
+    [smartOn, project.smartLabelLayout],
+  );
+  if (smartOn) {
+    // 只在新引擎路径加载 Kanit：度量（服务端 TTF）与出片（这里）用同一份
+    // 字形。开关关闭时不注册 @font-face，标题与读数保持原字体。
+    ensureKanitFonts();
+  }
+  const smartViewport = useMemo(
+    () => (smartLayout ? pickSmartViewport(smartLayout.viewports, framing) : null),
+    [smartLayout, framing],
+  );
   const projection = useMemo(() => createProjection(framing), [framing]);
   const path = useMemo(() => geoPath(projection), [projection]);
   const byId = useMemo(
@@ -254,6 +279,33 @@ export const ThailandMap: React.FC<Props> = ({geojson, project, readouts, active
         opacity = Math.min(1, enter) * leave;
       }
       if (opacity <= 0.001) return null;
+      // 智能标签路径：服务端算好的矩形 + 经纬度锚点。锚点每帧按当前镜头
+      // 投影，文字跟着地图走；矩形尺寸与行基线都来自真实字形度量，
+      // 隐藏的列根本不在 lines 里（不占宽也不占高）。片尾用 finale 那份
+      // 布局（隐藏数值时只剩两位编号），逐个解说说 solo 那份。
+      const smartItem = smartViewport
+        ? smartStageOf(smartViewport, inFinale).items.find(
+            (item) => idKey(item.provinceId ?? item.id) === key,
+          )
+        : null;
+      if (smartItem?.geoAnchor) {
+        const point = projection(smartItem.geoAnchor as [number, number]);
+        if (point) {
+          const cx = point[0];
+          const cy = point[1];
+          const top = cy - smartItem.height / 2;
+          const degrees = smartItem.angle * 180 / Math.PI;
+          return <g key={key} opacity={opacity} textAnchor="middle"
+            transform={degrees ? `rotate(${degrees} ${cx} ${cy})` : undefined}>
+            {smartItem.lines.map((line, index) => <text key={`${line.key}-${index}`}
+              x={cx} y={top + line.baseline}
+              fill={theme.readoutInk} fontSize={line.fontSize}
+              fontFamily={SMART_FONT_FAMILY} fontWeight={SMART_FONT_WEIGHT}
+              letterSpacing={line.key === 'rank' ? '2' : undefined}
+              {...HALO}>{line.text}</text>)}
+          </g>;
+        }
+      }
       // The block's horizontal middle — the province centre unless the rail or a
       // core-rect edge forced a shift. Every line is centred on it, and the block's
       // visual centre sits on the province centre (default: the Thai-name line).

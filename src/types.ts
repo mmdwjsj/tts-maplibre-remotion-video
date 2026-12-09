@@ -1,6 +1,7 @@
 ﻿import type {FeatureCollection, Geometry} from 'geojson';
 import type {FramingOptions} from './framing/resolveViewport';
 import type {SafeAreaResolution, SafePlatform} from './safearea/safeArea';
+import type {SmartLabelLayout} from './video/layout/smartLabelLayout';
 
 export type RankingDatum = {
   rank: number;
@@ -204,6 +205,16 @@ export type ProjectData = {
    * `normalizeHideFinaleValues` / `visibleLabelLines`。
    */
   hideFinaleValues?: boolean;
+  /**
+   * 智能府级标签开关（两阶段，2026-12-09）：默认 false = 完全沿用旧落位，
+   * 逐帧不变。打开后单府解说与片尾全图分别按 Polylabel + 两轮候选 +
+   * 严格矩形覆盖检测重新落位；隐藏的列不占矩形空间，片尾隐藏数值时
+   * 只剩两位编号，字号恒定、放不下按最小府外面积受控溢出。
+   * 布局由服务端算好后放在 `smartLabelLayout`，渲染端只读不算。
+   */
+  smartLabels?: boolean;
+  /** 服务端预计算的两阶段布局；字段缺席 / 脏数据一律回落到旧落位。 */
+  smartLabelLayout?: SmartLabelLayout | null;
   /**
    * Development-only switch for the safe-area overlay. It is **never** written
    * into the production render props, so an exported MP4 can never contain the

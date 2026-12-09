@@ -52,5 +52,6 @@ export const ensureKanitFonts = (): void => {
     });
 };
 
-// import 即触发（与 @remotion/fonts 的 loadFont 同款用法）。
-ensureKanitFonts();
+// 不再 import 即触发：智能标签开关关闭时绝不能注册 @font-face，否则标题
+// 会从系统回退字体变成真正的 Kanit，默认成片画面就变了。改由渲染端在
+// 「smartLabels 打开」时显式调用 ensureKanitFonts()（幂等、一次加载）。

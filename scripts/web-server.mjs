@@ -12,6 +12,7 @@ import {
   normalizeUnifiedTtsRequest,
 } from "./tts/request.mjs";
 import { validateTtsRequest } from "./tts/validation.mjs";
+import { computeSmartLayout } from "../labels/smart-layout.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const generatedDir = path.join(root, "out", "generated");
@@ -174,6 +175,18 @@ try {
 } catch (error) {
   console.warn(
     `[safe-area] 无法加载安全区模块，将退回内置默认值：${error.message}`,
+  );
+}
+
+/** 智能标签（两阶段）共享口径：开关规整 / 视口选择 / 类型定义。 */
+let smartLabelLayoutModule = null;
+try {
+  smartLabelLayoutModule = await import(
+    "../src/video/layout/smartLabelLayout.ts"
+  );
+} catch (error) {
+  console.warn(
+    `[smart-labels] 无法加载共享布局模块，开关规整走内联兜底：${error.message}`,
   );
 }
 
@@ -440,6 +453,60 @@ const placeRankingLabels = (viewport, labelOffsets) => {
     const placement = labelPlacementModule.applyLabelOffset(auto, offsets[key]);
     return {diagnostic, placement, auto};
   });
+};
+
+/* -------------------------------------------------------------------------- *
+ * 智能府级标签（两阶段，2026-12-09）
+ *
+ * 开关默认关闭：字段缺席 / 非布尔一律回落旧落位，成片逐帧不变。
+ * 打开时预览只算 target + country 两个视口（网页要画的那张全图），
+ * 生成算全部稳定视口（整体 target / 4 分运镜 country + 4 个分区）。
+ * 同一个视口在两条路径上用同样的算法与输入，结果逐字节一致。
+ * -------------------------------------------------------------------------- */
+const SMART_PREVIEW_VIEWPORTS = ["target", "country"];
+
+const resolveSmartLabels = ({
+  body,
+  safeArea,
+  displayColumns,
+  hideFinaleValues,
+  labelLayout,
+  viewportKeys,
+}) => {
+  const enabled = smartLabelLayoutModule
+    ? smartLabelLayoutModule.normalizeSmartLabels(body.smartLabels)
+    : body.smartLabels === true;
+  if (
+    !enabled ||
+    !framingModule ||
+    !labelPlacementModule ||
+    !provinceGeoJson ||
+    !safeArea ||
+    !labelLayout
+  ) {
+    return { enabled: false, layout: null };
+  }
+  try {
+    const layout = computeSmartLayout({
+      framingModule,
+      quadCameraModule,
+      geo: provinceGeoJson,
+      body,
+      safeArea,
+      labelLayout,
+      displayColumns,
+      hideFinaleValues,
+      buildLabelText: labelPlacementModule.buildLabelText,
+      viewportKeys,
+    });
+    return { enabled: true, layout };
+  } catch (error) {
+    // 几何库 / 字体文件异常时不能让整条生成流程挂掉：如实报错并回落旧落位。
+    console.warn(
+      `[smart-labels] 布局计算失败，回落旧落位：${error.message}`,
+    );
+    return { enabled: false, layout: null, error: error.message };
+  }
 };
 
 /**
@@ -1100,6 +1167,16 @@ const server = http.createServer(async (req, res) => {
       const labelLayout = labelPlacementModule
         ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
+      // 智能府级标签（两阶段）：开关关闭时 enabled=false、layout=null，
+      // 下面的响应 / render props 不会多出任何字段，成片逐帧不变。
+      const smartLabels = resolveSmartLabels({
+        body,
+        safeArea,
+        displayColumns,
+        hideFinaleValues,
+        labelLayout,
+        viewportKeys: SMART_PREVIEW_VIEWPORTS,
+      });
       const labelViewport = labelLayout
         ? {
             ...viewport,
@@ -1238,6 +1315,12 @@ const server = http.createServer(async (req, res) => {
         hideFinaleValues,
         // 回显实际生效的读数字号倍率（1 = 原始，2 = 放大一倍）。
         labelScale,
+        // 智能府级标签：开关关闭时这两个字段完全缺席，前端与成片都不变。
+        // 打开时回显服务端算好的两阶段布局（各视口矩形 + 经纬度锚点），
+        // 预览叠加与生成写进 render props 的是同一份计算结果。
+        ...(smartLabels.enabled
+          ? { smartLabels: true, smartLabelLayout: smartLabels.layout }
+          : {}),
         // 标题三行 + 40% 白条带 + 附言三行的完整版面：预览照这份画，
         // 与成片 / 安全区审计同一份数值（见 titleLayout.ts）。
         titleLayout,
@@ -1430,6 +1513,18 @@ const server = http.createServer(async (req, res) => {
       const labelLayout = labelPlacementModule
         ? labelPlacementModule.resolveLabelLayout(displayColumns, labelScale)
         : null;
+      // 智能府级标签（两阶段）：开关关闭时 enabled=false、layout=null，
+      // 下面的响应 / render props 不会多出任何字段，成片逐帧不变。
+      const smartLabels = resolveSmartLabels({
+        body,
+        safeArea,
+        displayColumns,
+        hideFinaleValues,
+        labelLayout,
+        // 生成端要写进 render props 的是全部稳定视口（整体 target / 4 分运镜
+        // country + 4 个分区），预览只算它要画的那两张，同一视口结果一致。
+        viewportKeys: null,
+      });
       const labelViewport = labelLayout
         ? {
             ...viewport,
@@ -1760,6 +1855,8 @@ const server = http.createServer(async (req, res) => {
         hideFinaleValues,
         // 读数字号倍率：回查这次成片实际用的放大倍数（1 = 原始大小）。
         labelScale,
+        // 智能府级标签：回查这次成片是否启用了两阶段 Polylabel 布局。
+        smartLabels: smartLabels.enabled,
         // 语音时序来源：per-line = 每行音频真实时长（精确）；estimated = 整段
         // 合成后按字符比例切分（回退，可能逐行累积偏差）。回查「念的和亮的是否
         // 同序同时」时先看这里，再对照 segments 的 start / mapAnimationStart。
@@ -1936,6 +2033,12 @@ const server = http.createServer(async (req, res) => {
           unit: String(body.unit ?? ""),
           // 显示列：与预览请求同一份勾选状态，渲染端按它决定读数画哪几行。
           ...(displayColumns ? { displayColumns } : {}),
+          // 智能府级标签（两阶段）：只在开关打开时写这两个字段。关闭 /
+          // 字段缺席时 render props 与改动前逐字节一致，成片逐帧不变；
+          // 打开时布局是服务端算好的静态数据，渲染端只读不算（确定性）。
+          ...(smartLabels.enabled
+            ? { smartLabels: true, smartLabelLayout: smartLabels.layout }
+            : {}),
           // 片尾整体图「不显示数值」：与预览同源的规整布尔值。渲染端
           // ThailandMap 只在片尾（frame >= finaleAt）隐去数值 / 单位行，
           // 逐个解说段与开场逐帧不变；缺省 false 时成片完全不变。
