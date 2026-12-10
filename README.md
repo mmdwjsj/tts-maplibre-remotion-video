@@ -19,6 +19,7 @@ Windows PowerShell 若禁用了 `npm.ps1`，使用 `npm.cmd run dev`。
 
 **id 与名称必须指向同一个府**。地图只按 `provinceId` 高亮，标签文字用的是你填的 `provinceEn` / `provinceTh`：如果一行写的是「Narathiwat」却填了 `TH-45`（那其实是东北的黎逸府 Roi Et），成片就会在黎逸府点亮、标签写着那拉提瓦——看起来像地图错了，其实是 id 错了。所以生成前会做一次一致性校验（`src/data/provinceAudit.ts`）：名称归一化后与边界数据比对（空格/连字符/`Province` 后缀/常见别名都能对上），不一致时**反查并给出正确 id**，同时写进生成日志、HTTP 响应、`timeline.json`，Web 界面还会把出错的行标红并给一键修正。
 
+- 「1 / 排名数据」每行的**府 ID 列上方有一个搜索框**：输入关键词即本地模糊筛选该行下拉（ID / 英文名 / 泰文名；大小写不敏感、忽略空格与连字符，所以 `th50`、`chiangmai`、`50 chiang` 都能命中 TH-50；空格分隔多词需全部命中）。**纯前端**，用预览响应里一次性返回的 77 条府表，不发新请求、不改后端、不改数据模型；当前选中值和边界数据外的 id 始终保留在下拉里，Enter 选中唯一匹配、Esc 清空，选完自动复位成完整列表。数据源没有中文府名，中文关键词暂不参与匹配。单测：`node --test scripts/data/province-filter.test.mjs`。
 - 查 id 用 [`PROVINCE_IDS.md`](./PROVINCE_IDS.md)（含英文名与泰文名三列对照）。
 - Web 界面的三列是互通的：**选「府 ID」自动带出英文名与泰文名；输入或选择「泰文名」（或「英文名」）自动回填府 ID 与另一列**。候选来自边界数据，模糊输入由 `POST /api/provinces/resolve` 用 `lookupProvince()` 解析（能认 `TH-96` / `th96` / `96` / `Narathiwat` / `นราธิวาส` / `จังหวัดนราธิวาส` / `Ayutthaya` 这类写法），匹配到多个候选时不会瞎猜，而是提示改用府 ID。
 - 命令行校验：`npm run validate:data`（默认只警告）；`npm run validate:data -- --strict-naming` 存在不一致时以非零码退出。

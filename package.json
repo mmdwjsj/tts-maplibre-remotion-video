@@ -13,7 +13,7 @@
     "test:framing": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/framing/viewport.test.mjs",
     "test:country-overflow": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/framing/country-overflow.test.mjs",
     "test:timeline": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/timeline/timeline.test.mjs scripts/timeline/narration.test.mjs",
-    "test:data": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/data/province-audit.test.mjs",
+    "test:data": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/data/province-audit.test.mjs scripts/data/province-filter.test.mjs",
     "test:safe-area": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/safearea/safe-area.test.mjs",
     "test:quad": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/quad/quad-camera.test.mjs",
     "test:title": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/title/title-layout.test.mjs",

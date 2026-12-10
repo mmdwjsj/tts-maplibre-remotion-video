@@ -542,6 +542,21 @@
       padding: 3px 4px;
     }
 
+    /* 府 ID 列：上方搜索框 + 原生下拉。搜索框只过滤该行 option，不改数据。 */
+    .province-id-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    td input.province-filter {
+      width: 100%;
+      min-width: 108px;
+      padding: 2px 4px;
+      font-size: 10px;
+      box-sizing: border-box;
+    }
+
     td select.province-id {
       min-width: 108px;
       padding: 3px 4px;
@@ -604,6 +619,12 @@
     .data-card td select.province-id {
       min-width: 92px;
       padding: 2px 3px;
+      font-size: 10px;
+    }
+
+    .data-card td input.province-filter {
+      min-width: 92px;
+      padding: 1px 3px;
       font-size: 10px;
     }
 
@@ -1432,7 +1453,7 @@
              持久化与自动重拉预览通道；预览与生成请求都带这个值。 -->
         <label class="label-scale-field" for="labelScale">
           读数字号倍率
-          <input id="labelScale" data-title-input type="number" min="0.5" max="4" step="0.1" value="2" title="1 = 原始大小，2 = 放大一倍；整套标尺等比放大" aria-label="读数字号倍率" />
+          <input id="labelScale" data-title-input type="number" min="0.5" max="4" step="0.1" value="1.6" title="1 = 原始大小，2 = 放大一倍；整套标尺等比放大" aria-label="读数字号倍率" />
         </label>
 
         <!-- 片尾整体图「不显示数值」：解说全部念完、镜头回到整张泰国全图后，
@@ -1462,6 +1483,9 @@
       <p class="link-hint">
         三列互通：选择府 ID 会自动带出英文名与泰文名；输入或选择泰文名（或英文名）
         会自动回填府 ID 与另一列。「单位」每行单独填，直接跟在数值后面（留空则不显示）。
+        府 ID 列上方的搜索框可直接模糊筛选下拉（ID / 英文名 / 泰文名，支持
+        <code>th50</code>、<code>chiangmai</code> 这类连写）；空格分隔多个词需全部命中，
+        Enter 选中唯一匹配，Esc 清空。
       </p>
 
       <div id="dataWarnings" class="data-warnings"></div>
@@ -1583,15 +1607,15 @@
         <div class="field title-field">
           <label>视频标题 <span class="label-note">（头 / 核心 / 次级，三行都可空；右侧数字框 = 字体大小 px）</span></label>
           <div class="line-with-size">
-            <input id="titleHead" data-title-input placeholder="头（可空）" value="" />
+            <input id="titleHead" data-title-input placeholder="头（可空）" value="THAILAND" />
             <input id="titleHeadSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="头的字体大小（px）" aria-label="头的字体大小" />
           </div>
           <div class="line-with-size">
-            <input id="titleCore" data-title-input placeholder="核心（可空）" value="THAILAND PROVINCE RANKING" />
+            <input id="titleCore" data-title-input placeholder="核心（可空）" value="" />
             <input id="titleCoreSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="核心的字体大小（px）" aria-label="核心的字体大小" />
           </div>
           <div class="line-with-size">
-            <input id="titleSub" data-title-input placeholder="次级（可空）" value="" />
+            <input id="titleSub" data-title-input placeholder="次级（可空）" value="TOP 10" />
             <input id="titleSubSize" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="68" title="次级的字体大小（px）" aria-label="次级的字体大小" />
           </div>
           <div class="color-row">
@@ -1612,7 +1636,7 @@
           <div class="postscript-row">
             <div class="postscript-lines">
               <div class="line-with-size">
-                <input id="postscript1" data-title-input placeholder="第 1 行（可空）" value="数据来源" />
+                <input id="postscript1" data-title-input placeholder="第 1 行（可空）" value="" />
                 <input id="postscript1Size" class="size-input" data-title-input type="number" min="8" max="200" step="1" value="22" title="附言第 1 行的字体大小（px）" aria-label="附言第 1 行的字体大小" />
               </div>
               <div class="line-with-size">
@@ -1626,7 +1650,7 @@
             </div>
             <div class="postscript-gap-field">
               <label for="postscriptGap">与标题间隔距离（px）</label>
-              <input id="postscriptGap" data-title-input type="number" min="0" max="600" step="1" value="180" />
+              <input id="postscriptGap" data-title-input type="number" min="0" max="600" step="1" value="86" />
               <div class="hint">附言三行与标题三行之间的间距，默认 180px</div>
             </div>
             <div class="postscript-offset-field">
@@ -2871,13 +2895,13 @@
      * ------------------------------------------------------------------ */
     const TITLE_SETTINGS_KEY = "thailand-ranking.title.v1";
     const TITLE_SETTINGS_DEFAULTS = {
-      head: "",
-      core: "THAILAND PROVINCE RANKING",
-      sub: "",
+      head: "THAILAND",
+      core: "",
+      sub: "TOP 10",
       subColor: "#F28C28",
       // 标题白色条带不透明度：0 = 全透明，1 = 全白实心；0.4 = 历史默认 40% 白。
       bandOpacity: "0.4",
-      ps1: "数据来源",
+      ps1: "",
       ps2: "",
       ps3: "",
       psGap: "180",
@@ -2889,7 +2913,7 @@
       ps2Size: "22",
       ps3Size: "22",
       // 读数字号倍率：2 = 放大一倍（整套标尺等比放大），1 = 原始大小。
-      labelScale: "2",
+      labelScale: "1.6",
       // 片头「单位」：默认留空（成片与没有这一栏时逐帧一致）；有值时字号 22、
       // 左右平移 0（与附言右对齐）、上下平移 250（附言下方蓝色海洋区域）。
       unitText: "",
@@ -3689,6 +3713,41 @@
     const provinceLabel = (province) =>
       [province.id, province.en, province.th].filter(Boolean).join(" · ");
 
+    /* PROVINCE_FILTER_PURE_START */
+    /**
+     * 府 ID 下拉的模糊匹配：纯函数，不碰 DOM、不发请求、不改数据。
+     * 府表是预览响应里一次性返回的 {id, en, th}（77 条），所以只在本地筛。
+     * 空格分隔多词需全部命中；大小写不敏感；忽略空格 / 连字符 / 点，
+     * 因此 th50、chiangmai、50 chiang 都能命中 TH-50 Chiang Mai。
+     * 数据源没有中文名，中文关键词暂不参与匹配。
+     */
+    const compactProvinceText = (value) =>
+      String(value ?? "")
+        .normalize("NFC")
+        .toLowerCase()
+        .replace(/[\s\-_.·/、,，]+/g, "");
+
+    const provinceFuzzyMatch = (province, query) => {
+      const tokens = String(query ?? "")
+        .normalize("NFC")
+        .toLowerCase()
+        .trim()
+        .split(/[\s,，/·]+/)
+        .map(compactProvinceText)
+        .filter(Boolean);
+      if (!tokens.length) return true;
+      const full = [province.id, province.en, province.th]
+        .filter(Boolean)
+        .join(" ")
+        .normalize("NFC")
+        .toLowerCase();
+      const compact = compactProvinceText(full);
+      return tokens.every(
+        (token) => full.includes(token) || compact.includes(token),
+      );
+    };
+    /* PROVINCE_FILTER_PURE_END */
+
     const setHint = (control, message) => {
       if (!control) return;
       control.classList.toggle("warn", Boolean(message));
@@ -3798,7 +3857,65 @@
       }
     };
 
-    /** 府 ID：有府列表时是真选择器，没有时退回手输（不阻断录入）。 */
+    const provinceOptionHtml = (province) =>
+      `<option value="${escapeHtml(province.id)}">${escapeHtml(
+        provinceLabel(province),
+      )}</option>`;
+
+    /* PROVINCE_FILTER_OPTIONS_START */
+    /**
+     * Rebuilds one row's 府 ID options from the local 77-province roster.
+     * Pure front-end: no request, no change to row data. The selected value and
+     * any id absent from the boundary data are always pinned, so filtering never
+     * leaves the select looking empty. An empty query restores the exact same
+     * full list/order as before the search box existed.
+     */
+    const setProvinceOptions = (select, query) => {
+      const current = select.value;
+      const extraId = select.dataset.extraId || "";
+      const trimmed = String(query ?? "").trim();
+      const matches = trimmed
+        ? provinceRows.filter((province) => provinceFuzzyMatch(province, trimmed))
+        : provinceRows;
+      const idOptionHtml = (id) => {
+        const province = provinceById.get(id);
+        return province
+          ? provinceOptionHtml(province)
+          : `<option value="${escapeHtml(id)}">${escapeHtml(
+              id,
+            )}（边界数据里没有这个 id）</option>`;
+      };
+
+      if (!trimmed) {
+        select.innerHTML =
+          '<option value="">请选择府 ID</option>' +
+          provinceRows.map(provinceOptionHtml).join("") +
+          (extraId && !provinceById.has(extraId) ? idOptionHtml(extraId) : "");
+        select.value = current;
+        return matches;
+      }
+
+      const kept = new Set();
+      const pinned = [];
+      for (const id of [current, extraId]) {
+        if (!id || kept.has(id)) continue;
+        kept.add(id);
+        pinned.push(idOptionHtml(id));
+      }
+      select.innerHTML =
+        '<option value="">请选择府 ID</option>' +
+        pinned.join("") +
+        matches
+          .filter((province) => !kept.has(province.id))
+          .map(provinceOptionHtml)
+          .join("") +
+        (matches.length ? "" : '<option value="" disabled>没有匹配的府</option>');
+      select.value = current;
+      return matches;
+    };
+    /* PROVINCE_FILTER_OPTIONS_END */
+
+    /** 府 ID：有府列表时是「搜索框 + 真选择器」，没有时退回手输（不阻断录入）。 */
     const buildProvinceIdControl = (ranking, index, controls) => {
       const current = String(ranking.provinceId ?? "").trim().toUpperCase();
 
@@ -3820,22 +3937,27 @@
         return input;
       }
 
+      const wrapper = document.createElement("div");
+      wrapper.className = "province-id-cell";
+
+      const filter = document.createElement("input");
+      filter.type = "text";
+      filter.className = "province-filter";
+      filter.placeholder = "搜府 ID / 名称";
+      filter.setAttribute("autocomplete", "off");
+      filter.title =
+        "输入 ID / 英文名 / 泰文名片段过滤下拉；Enter 选中唯一匹配，Esc 清空";
+
       const select = document.createElement("select");
       select.className = "province-id";
       select.innerHTML =
         '<option value="">请选择府 ID</option>' +
-        provinceRows
-          .map(
-            (province) =>
-              `<option value="${escapeHtml(province.id)}">${escapeHtml(
-                provinceLabel(province),
-              )}</option>`,
-          )
-          .join("");
+        provinceRows.map(provinceOptionHtml).join("");
 
       // An id that is not in the boundary data must stay visible (and stay
       // selectable) instead of being silently reset to the placeholder.
       if (current && !provinceById.has(current)) {
+        select.dataset.extraId = current;
         select.insertAdjacentHTML(
           "beforeend",
           `<option value="${escapeHtml(current)}">${escapeHtml(
@@ -3845,6 +3967,32 @@
       }
 
       select.value = current;
+      filter.addEventListener("input", () => {
+        const matches = setProvinceOptions(select, filter.value);
+        filter.title =
+          `ID / 英文名 / 泰文名片段过滤；${matches.length} 个匹配；` +
+          "Enter 选中唯一匹配，Esc 清空";
+      });
+      filter.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          filter.value = "";
+          setProvinceOptions(select, "");
+          return;
+        }
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const matches = provinceRows.filter((province) =>
+          provinceFuzzyMatch(province, filter.value),
+        );
+        if (matches.length !== 1) {
+          select.focus();
+          return;
+        }
+        select.value = matches[0].id;
+        select.dispatchEvent(new Event("change", {bubbles: true}));
+      });
+
       select.addEventListener("change", () => {
         const province = provinceById.get(select.value);
         ranking.provinceId = select.value;
@@ -3855,9 +4003,14 @@
           refreshScript();
           scheduleFramingPreview();
         }
+        // 选完复位过滤器：下一次找府仍从完整 77 项开始。
+        filter.value = "";
+        setProvinceOptions(select, "");
       });
+
+      wrapper.append(filter, select);
       controls.provinceId = select;
-      return select;
+      return wrapper;
     };
 
     /** 英文名 / 泰文名：可输可选，选中即反查并补齐另外两列。 */
@@ -3919,7 +4072,8 @@
         const idCell = document.createElement("td");
         const idControl = buildProvinceIdControl(ranking, index, controls);
         idCell.append(idControl);
-        rowIdInputs.push({ index, input: idControl });
+        // 审计标记仍落在真正的 select 上（单元格现在包了一层搜索框容器）。
+        rowIdInputs.push({ index, input: controls.provinceId });
         tr.append(idCell);
 
         ["provinceEn", "provinceTh"].forEach((key) => {

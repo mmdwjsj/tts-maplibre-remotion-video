@@ -37,7 +37,7 @@ const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 
 /** 网页默认版面：标题只有核心行，附言只有第一行「数据来源」。 */
 const BASE = {
-  titleLines: {head: '', core: 'THAILAND PROVINCE RANKING', sub: ''},
+  titleLines: {head: '', core: '', sub: ''},
   postscript: ['数据来源', '', ''],
   postscriptGap: '180',
   postscriptOffsetX: '5',
