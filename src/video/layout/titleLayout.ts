@@ -166,9 +166,11 @@ export const UNIT_OVERLAY_BASE_FONT = POSTSCRIPT_BASE_FONT;
 /**
  * 「单位」换行开关（2026-12-06）：下拉「不换行 / 换行」，默认 `nowrap`
  * ——即上一轮的单行右对齐效果，旧 props / 没带该字段的请求逐帧不变。
- * 选 `wrap` 时按 `/`、`／`、`:`、`：`、一个或多个空白切分文本成多行，
- * 分隔符切掉不显示；多行**同样右对齐**，每行右端都贴住 right 锚点
- * （2026-12-06 第三轮用户把换行改回右对齐，详见 splitUnitOverlayLines）。
+ * 选 `wrap` 时**只按从左到右第一个分隔符切一刀**（分隔符含 `/`、`／`、
+ * `:`、`：`、空白，2026-12-10 新增 `...`、`…`、`-`），最多 2 行：第一刀
+ * 之后的内容原样成一行、内部分隔符不再切也不删除，分隔符本身不显示；
+ * 多行**同样右对齐**，每行右端都贴住 right 锚点（2026-12-06 第三轮用户
+ * 把换行改回右对齐，详见 splitUnitOverlayLines）。
  */
 export type UnitOverlayWrap = 'nowrap' | 'wrap';
 export const UNIT_OVERLAY_WRAP_DEFAULT: UnitOverlayWrap = 'nowrap';
@@ -484,13 +486,34 @@ export const normalizeUnitOverlayWrap = (raw: unknown): UnitOverlayWrap =>
   raw === 'wrap' || raw === true ? 'wrap' : UNIT_OVERLAY_WRAP_DEFAULT;
 
 /**
- * 把「单位」文本切成实际要画的行（2026-12-06 用户拍板：分隔符切掉不显示）。
+ * 分隔符原子：长的排前面，保证 `...` 不会被当成三个单点。
+ * 原有 `/`、`／`、`:`、`：`、空白；2026-12-10 用户新增 `...` / `…` / `-`。
+ */
+const UNIT_SEPARATOR_ATOMS = ['...', '…', '／', '/', '：', ':', '-'];
+const isUnitSpace = (char: string): boolean => /\s/u.test(char);
+
+/** 返回 text[index] 处分隔符原子的长度；0 = 这里不是分隔符。 */
+const unitSeparatorLengthAt = (text: string, index: number): number => {
+  for (const atom of UNIT_SEPARATOR_ATOMS) {
+    if (text.startsWith(atom, index)) return atom.length;
+  }
+  return isUnitSpace(text[index] ?? '') ? 1 : 0;
+};
+
+/**
+ * 把「单位」文本切成实际要画的行（2026-12-10 用户拍板：只切第一刀）。
  *
  *  - `nowrap`：整段原文就是一行（保持上一轮的单行右对齐，逐帧不变）。
- *  - `wrap`  ：以 `/`、全角 `／`、英文 `:`、中文 `：`、以及空白（含一个或
- *    多个空格、全角空格、换行）为分隔符；连续多个分隔符用 `+` 合并成一个，
- *    切出来的空段丢弃不占位，所以不会冒出空行。
- *    例：`单位：人 / 数据来源：NSO` → `['单位', '人', '数据来源', 'NSO']`。
+ *  - `wrap`  ：从左到右找**最先出现**的分隔符，只切这一刀 ⇒ 最多 2 行；
+ *    第一刀之后整段原文**原样**作第 2 行，里面再有 `:` / 空格 / `-` / `…` /
+ *    `/` 都不再切、也不删除 —— 所以后面单位里有冒号也没关系。
+ *    连续多个分隔符（如 `：  /  `）合并成一刀；切出的空段丢弃不占位。
+ *
+ * 分隔符：`/`、`／`、`:`、`：`、空白（空格 / 全角空格 / 换行）、
+ * `...`（三个半角点）、`…`（U+2026）、`-`。单个 `.` 不算分隔符。
+ *
+ * 例：`单位：人 / 数据来源：NSO` → `['单位', '人 / 数据来源：NSO']`
+ *     `单位...人: 2024`         → `['单位', '人: 2024']`
  *
  * 这是预览 / 成片 / 时间轴回查共用的唯一切分规则，不把正则散到两端。
  */
@@ -500,10 +523,26 @@ export const splitUnitOverlayLines = (
 ): string[] => {
   if (!text) return [];
   if (wrap !== 'wrap') return [text];
-  return text
-    .split(/[\/／：:\s]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+
+  // 只找位置最靠前的那一刀；不用 split，避免把第一刀之后的内容再切开。
+  let start = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    if (unitSeparatorLengthAt(text, index) > 0) {
+      start = index;
+      break;
+    }
+  }
+  if (start < 0) return [text];
+
+  // 连续的分隔符原子整体算一刀，不产生空行 / 前导空白。
+  let end = start;
+  while (end < text.length) {
+    const length = unitSeparatorLengthAt(text, end);
+    if (!length) break;
+    end += length;
+  }
+
+  return [text.slice(0, start).trim(), text.slice(end).trim()].filter(Boolean);
 };
 
 /**

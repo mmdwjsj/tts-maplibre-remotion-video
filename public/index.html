@@ -1713,9 +1713,11 @@
              有值时落在附言最后一行下方 250px 的蓝色海洋区域、沿用附言的深蓝字
              + 白色细描边；显示时机与视频标题 / 附言完全一致（开场出现、运镜到
              排名府时消失、片尾不回来）。文本框右侧下拉「不换行 / 换行」：
-             不换行 = 单行右对齐（默认，逐帧不变）；换行 = 按 / 、中英文冒号、
-             一个或多个空格把内容切成多行、分隔符不显示、每行仍右对齐（右端
-             齐平贴住原来的右对齐位置，视觉位置不变）。再右侧数字框调字号，
+             不换行 = 单行右对齐（默认，逐帧不变）；换行 = 只按从左到右第一个
+             分隔符切一刀（/ 、中英文冒号、空格、... 、… 、-），最多 2 行，
+             第一刀之后的内容原样成一行、内部分隔符不再切也不删除，
+             分隔符不显示、每行仍右对齐（右端齐平贴住原来的右对齐位置，
+             视觉位置不变）。再右侧数字框调字号，
              「左右平移」/「上下平移」两个框调位置，预览与成片同源。
              ⚠️ 与「1 / 排名数据」里每个府读数自带的「单位」列无关。 -->
         <div class="field title-field">
@@ -1724,7 +1726,7 @@
             <div class="postscript-lines">
               <div class="line-with-size">
                 <input id="unitOverlay" data-title-input placeholder="单位（可空，如：单位：人）" value="" />
-                <select id="unitOverlayWrap" class="wrap-select" data-title-input title="换行：按 / 、中英文冒号或空格把内容切成多行并右对齐" aria-label="单位换行方式">
+                <select id="unitOverlayWrap" class="wrap-select" data-title-input title="换行：按从左到右第一个分隔符（/ 、中英文冒号、空格、... 、… 、-）只切一刀，最多两行并右对齐" aria-label="单位换行方式">
                   <option value="nowrap">不换行</option>
                   <option value="wrap">换行</option>
                 </select>

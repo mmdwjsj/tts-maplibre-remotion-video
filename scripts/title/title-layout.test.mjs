@@ -149,24 +149,53 @@ test('换行开关规整：只有 wrap 才换行，缺省 / 非法回落 nowrap'
   }
 });
 
-test('切分：/、全角／、中英文冒号、一个或多个空白都是分隔符，切掉不显示', () => {
+test('切分：只认从左到右第一个分隔符，只切一刀，最多 2 行', () => {
   const text = '单位：人 / 数据来源：NSO';
+  // 第一刀是「：」，之后的 / 和 ： 原样留在第 2 行，不再切也不删除。
   assert.deepEqual(splitUnitOverlayLines(text, 'wrap'), [
-    '单位', '人', '数据来源', 'NSO',
+    '单位', '人 / 数据来源：NSO',
   ]);
   assert.deepEqual(splitUnitOverlayLines('单位:人／数据来源:NSO', 'wrap'), [
-    '单位', '人', '数据来源', 'NSO',
+    '单位', '人／数据来源:NSO',
   ]);
+  // 第一个分隔符 = 位置最靠前的那个，不一定是冒号。
   assert.deepEqual(splitUnitOverlayLines('单位   人\u3000数据来源', 'wrap'), [
-    '单位', '人', '数据来源',
+    '单位', '人\u3000数据来源',
   ]);
-  // 连续多个混合分隔符合并成一个，不产生空行。
+  assert.deepEqual(splitUnitOverlayLines('单位 万元：人', 'wrap'), [
+    '单位', '万元：人',
+  ]);
+  // 连续多个混合分隔符合并成一刀，不产生空行。
   assert.deepEqual(splitUnitOverlayLines('单位：：///  人', 'wrap'), ['单位', '人']);
   assert.deepEqual(splitUnitOverlayLines('单位：人', 'wrap'), ['单位', '人']);
+  // 后面无论还有多少分隔符，永远只有 2 行。
+  assert.deepEqual(splitUnitOverlayLines('A:B:C D/E-F...G…H', 'wrap'), [
+    'A', 'B:C D/E-F...G…H',
+  ]);
   // 不换行：整段原文就是一行，分隔符原样显示。
   assert.deepEqual(splitUnitOverlayLines(text, 'nowrap'), [text]);
   assert.deepEqual(splitUnitOverlayLines('', 'wrap'), []);
   assert.deepEqual(splitUnitOverlayLines('/// ：：   ', 'wrap'), []);
+});
+
+test('切分：新增 ... / … / - 分隔符，第一刀之后的内容原样保留', () => {
+  assert.deepEqual(splitUnitOverlayLines('单位...人: 2024 / NSO', 'wrap'), [
+    '单位', '人: 2024 / NSO',
+  ]);
+  assert.deepEqual(splitUnitOverlayLines('单位…人: 2024', 'wrap'), [
+    '单位', '人: 2024',
+  ]);
+  assert.deepEqual(splitUnitOverlayLines('单位-人: 2024', 'wrap'), [
+    '单位', '人: 2024',
+  ]);
+  // 单元后面带冒号也没关系：把显式分隔符放最前面，冒号就留在第二行。
+  assert.deepEqual(splitUnitOverlayLines('单位-数据来源：NSO', 'wrap'), [
+    '单位', '数据来源：NSO',
+  ]);
+  // 单个半角点不是分隔符，不能因此切行。
+  assert.deepEqual(splitUnitOverlayLines('单位.人', 'wrap'), ['单位.人']);
+  // 没有分隔符时仍是原文一行。
+  assert.deepEqual(splitUnitOverlayLines('单位：人', 'nowrap'), ['单位：人']);
 });
 
 test('换行：多行右对齐，所有行右端贴 right，字号统一由最长行决定', () => {
@@ -177,7 +206,8 @@ test('换行：多行右对齐，所有行右端贴 right，字号统一由最�
   const u = layout.unitOverlay;
   assert.ok(u);
   assert.equal(u.wrap, 'wrap');
-  assert.deepEqual(u.lines, ['单位', '人', '数据来源', 'NSO']);
+  assert.deepEqual(u.lines, ['单位', '人 / 数据来源：NSO']);
+  assert.equal(u.lines.length, 2, '只切第一刀，最多 2 行');
   assert.equal(u.text, text);
   // 2026-12-06 第三轮：换行也改回右对齐，与不换行同一口径。
   assert.equal(u.textAnchor, 'end');
