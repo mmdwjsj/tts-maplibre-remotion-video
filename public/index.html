@@ -542,24 +542,77 @@
       padding: 3px 4px;
     }
 
-    /* 府 ID 列：上方搜索框 + 原生下拉。搜索框只过滤该行 option，不改数据。 */
-    .province-id-cell {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    td input.province-filter {
+    /* 府 ID 列：一个可搜索下拉。可见的只有输入框，点开后在浮层里直接打字筛选；
+       原生 select 只作隐藏的值载体，维持三列联动与数据校验。 */
+    td input.province-combo-input {
       width: 100%;
       min-width: 108px;
-      padding: 2px 4px;
+      padding: 3px 4px;
       font-size: 10px;
       box-sizing: border-box;
+      cursor: text;
     }
 
     td select.province-id {
-      min-width: 108px;
-      padding: 3px 4px;
+      display: none;
+    }
+
+    /* 浮层挂在 body 上：表格容器有自己的滚动条，放单元格里会被裁掉。 */
+    .province-combo-menu {
+      position: fixed;
+      z-index: 60;
+      max-height: 240px;
+      overflow-y: auto;
+      /* 滚到列表顶/底时不要把滚动链传给页面，避免页面跟着滚。 */
+      overscroll-behavior: contain;
+      padding: 4px;
+      background: #0c2027;
+      border: 1px solid #2a5156;
+      border-radius: 6px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .province-combo-menu[hidden] {
+      display: none;
+    }
+
+    .province-combo-item {
+      padding: 4px 6px;
+      font-size: 11px;
+      color: #e8f5f3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+
+    /* 中文府名放最前面，浮层变窄时优先保留中文、后半段用省略号。 */
+    .province-combo-zh {
+      color: #8fb8b7;
+      font-size: 10px;
+    }
+
+    .province-combo-item:hover,
+    .province-combo-item.active {
+      background: #14333b;
+    }
+
+    .province-combo-item.selected {
+      color: #ffd678;
+    }
+
+    .province-combo-clear {
+      margin-bottom: 2px;
+      color: #8fb8b7;
+      border-bottom: 1px solid #2a5156;
+      border-radius: 0;
+    }
+
+    .province-combo-empty {
+      padding: 6px;
+      font-size: 11px;
+      color: #8fb8b7;
     }
 
     .remove {
@@ -616,15 +669,9 @@
       font-size: 10px;
     }
 
-    .data-card td select.province-id {
+    .data-card td input.province-combo-input {
       min-width: 92px;
       padding: 2px 3px;
-      font-size: 10px;
-    }
-
-    .data-card td input.province-filter {
-      min-width: 92px;
-      padding: 1px 3px;
       font-size: 10px;
     }
 
@@ -1483,9 +1530,10 @@
       <p class="link-hint">
         三列互通：选择府 ID 会自动带出英文名与泰文名；输入或选择泰文名（或英文名）
         会自动回填府 ID 与另一列。「单位」每行单独填，直接跟在数值后面（留空则不显示）。
-        府 ID 列上方的搜索框可直接模糊筛选下拉（ID / 英文名 / 泰文名，支持
-        <code>th50</code>、<code>chiangmai</code> 这类连写）；空格分隔多个词需全部命中，
-        Enter 选中唯一匹配，Esc 清空。
+        府 ID 列本身就是可搜索下拉：点一下直接输入关键词筛选（中文名 / ID / 英文名 / 泰文名，
+        支持 <code>th50</code>、<code>chiangmai</code> 这类连写；<code>清迈</code>、<code>夜功</code>、
+        <code>呵叻</code> 等中文府名与惯用别名也能搜）；空格分隔多个词需全部命中，
+        ↑↓ 选择、Enter 确认、Esc 关闭。中文名只用于本地筛选与候选显示，不写入视频数据。
       </p>
 
       <div id="dataWarnings" class="data-warnings"></div>
@@ -3716,11 +3764,111 @@
     /* PROVINCE_FILTER_PURE_START */
     /**
      * 府 ID 下拉的模糊匹配：纯函数，不碰 DOM、不发请求、不改数据。
-     * 府表是预览响应里一次性返回的 {id, en, th}（77 条），所以只在本地筛。
+     * 府表仍是预览响应里一次性返回的 {id, en, th}（77 条），只在本地筛。
+     * 中文府名按 id 关联到下面这份前端常量表：以规范中文译名为主，
+     * 一并收录华人惯用府名与常见异写；它们只参与匹配与候选显示，
+     * 不写回府表、不进任何请求体，也不改原有三列联动链路。
      * 空格分隔多词需全部命中；大小写不敏感；忽略空格 / 连字符 / 点，
-     * 因此 th50、chiangmai、50 chiang 都能命中 TH-50 Chiang Mai。
-     * 数据源没有中文名，中文关键词暂不参与匹配。
+     * 因此 th50、chiangmai、50 chiang、清迈、夜功 都能命中对应府。
      */
+    /** 77 府中文名：规范译名在前，通行别名在后。仅前端使用。 */
+    const PROVINCE_ZH_NAMES = {
+      "TH-10": ["曼谷", "恭贴玛哈纳空", "曼谷府"],
+      "TH-11": ["沙没巴干府", "北榄府", "北揽府", "北榄"],
+      "TH-12": ["暖武里府", "暖武里"],
+      "TH-13": ["巴吞他尼府", "巴吞塔尼府"],
+      "TH-14": ["大城府", "阿瑜陀耶府", "阿育他亚府", "大城"],
+      "TH-15": ["红统府", "红统"],
+      "TH-16": ["华富里府", "华富里"],
+      "TH-17": ["信武里府", "信武里"],
+      "TH-18": ["猜纳府", "猜那府"],
+      "TH-19": ["沙拉武里府", "北标府", "北标"],
+      "TH-20": ["春武里府", "万佛岁府", "春武里"],
+      "TH-21": ["罗勇府", "罗勇"],
+      "TH-22": ["庄他武里府", "尖竹汶府", "尖竹汶"],
+      "TH-23": ["达叻府", "桐艾府", "达叻"],
+      "TH-24": ["差春骚府", "北柳府", "北柳"],
+      "TH-25": ["巴真府", "巴真武里府", "巴金武里府"],
+      "TH-26": ["那空那育府", "坤西育府", "那空那育"],
+      "TH-27": ["沙缴府", "沙缴"],
+      "TH-30": ["那空叻差是玛府", "呵叻府", "呵叻"],
+      "TH-31": ["武里南府", "武里喃府", "武里南"],
+      "TH-32": ["素林府", "素辇府", "素林"],
+      "TH-33": ["四色菊府", "四色菊"],
+      "TH-34": ["乌汶府", "乌汶叻差他尼府", "乌汶"],
+      "TH-35": ["益梭通府", "耶梭通府", "益梭通"],
+      "TH-36": ["猜也蓬府", "猜也奔府", "猜也蓬"],
+      "TH-37": ["安纳乍伦府", "安纳乍能府"],
+      "TH-38": ["汶干府", "汶干"],
+      "TH-39": ["农磨兰普府", "廊磨喃蒲府", "廊莫那浦府"],
+      "TH-40": ["孔敬府", "坤敬府", "孔敬"],
+      "TH-41": ["乌隆府", "乌隆他尼府", "乌隆"],
+      "TH-42": ["黎府", "黎"],
+      "TH-43": ["廊开府", "廊开"],
+      "TH-44": ["马哈沙拉堪府", "玛哈沙拉堪府"],
+      "TH-45": ["黎逸府", "黎逸"],
+      "TH-46": ["加拉信府", "加拉信"],
+      "TH-47": ["沙功那空府", "色军府", "色军"],
+      "TH-48": ["那空拍侬府", "那空帕农府"],
+      "TH-49": ["穆达汉府", "莫达汉府", "莫拉限府"],
+      "TH-50": ["清迈府", "清迈"],
+      "TH-51": ["南奔府", "南奔"],
+      "TH-52": ["南邦府", "南邦"],
+      "TH-53": ["程逸府", "乌达腊迪府", "程逸"],
+      "TH-54": ["帕府", "帕"],
+      "TH-55": ["难府", "楠府", "难"],
+      "TH-56": ["帕尧府", "帕夭府", "拍天府"],
+      "TH-57": ["清莱府", "清莱"],
+      "TH-58": ["夜丰颂府", "湄宏顺府", "夜丰颂"],
+      "TH-60": ["那空沙旺府", "北揽坡府", "北榄坡府"],
+      "TH-61": ["乌泰他尼府", "色梗港府", "乌泰他尼"],
+      "TH-62": ["甘烹碧府", "甘烹碧"],
+      "TH-63": ["达府", "来兴府", "达"],
+      "TH-64": ["素可泰府", "素可泰"],
+      "TH-65": ["彭世洛府", "彭世洛"],
+      "TH-66": ["披集府", "披集"],
+      "TH-67": ["碧差汶府", "碧差汶"],
+      "TH-70": ["叻武里府", "叻丕府", "叻丕"],
+      "TH-71": ["北碧府", "干乍那武里府", "北碧"],
+      "TH-72": ["素攀府", "素攀武里府"],
+      "TH-73": ["佛统府", "那坤巴统府", "佛统"],
+      "TH-74": ["沙没沙空府", "龙仔厝府", "龙仔厝"],
+      "TH-75": ["沙没颂堪府", "夜功府", "夜功"],
+      "TH-76": ["碧武里府", "佛丕府", "佛丕"],
+      "TH-77": ["巴蜀府", "班武里府", "巴蜀"],
+      "TH-80": ["那空是贪玛叻府", "洛坤府", "洛坤"],
+      "TH-81": ["甲米府", "甲米"],
+      "TH-82": ["攀牙府", "攀牙"],
+      "TH-83": ["普吉府", "普吉"],
+      "TH-84": ["素叻他尼府", "素叻塔尼府", "万伦府"],
+      "TH-85": ["拉廊府", "拉廊"],
+      "TH-86": ["春蓬府", "尖喷府", "春蓬"],
+      "TH-90": ["宋卡府", "宋卡"],
+      "TH-91": ["沙敦府", "沙墩府"],
+      "TH-92": ["董里府", "董里"],
+      "TH-93": ["博他仑府", "博塔仑府", "高头廊府"],
+      "TH-94": ["北大年府", "北大年"],
+      "TH-95": ["也拉府", "惹拉府"],
+      "TH-96": ["那拉提瓦府", "陶公府", "陶公"],
+    };
+
+    /** 按 id 取中文名；府表本身保持 {id, en, th} 三列，不新增字段。 */
+    const provinceZhNames = (province) =>
+      PROVINCE_ZH_NAMES[String(province?.id ?? "").toUpperCase()] ?? [];
+
+    /** 候选项里显示的中文：规范主名，差异较大的惯用名放括号里。
+     *  只差一个「府」字之类的异写不算别名，避免显示成「清迈府（清迈）」。 */
+    const provinceZhLabel = (province) => {
+      const names = provinceZhNames(province);
+      if (!names.length) return "";
+      const main = names[0];
+      const stem = (name) => name.replace(/府$/, "");
+      const alias = names
+        .slice(1)
+        .find((name) => stem(name) && stem(name) !== stem(main));
+      return alias ? `${main}（${alias}）` : main;
+    };
+
     const compactProvinceText = (value) =>
       String(value ?? "")
         .normalize("NFC")
@@ -3736,7 +3884,12 @@
         .map(compactProvinceText)
         .filter(Boolean);
       if (!tokens.length) return true;
-      const full = [province.id, province.en, province.th]
+      const full = [
+        province.id,
+        province.en,
+        province.th,
+        ...provinceZhNames(province),
+      ]
         .filter(Boolean)
         .join(" ")
         .normalize("NFC")
@@ -3746,12 +3899,22 @@
         (token) => full.includes(token) || compact.includes(token),
       );
     };
+
+    /** 下拉浮层的候选列表：空关键词 = 完整 77 条，顺序不变。 */
+    const provinceComboMatches = (rows, query) =>
+      rows.filter((province) => provinceFuzzyMatch(province, query));
     /* PROVINCE_FILTER_PURE_END */
 
     const setHint = (control, message) => {
       if (!control) return;
       control.classList.toggle("warn", Boolean(message));
       control.title = message || "";
+      // 值载体 select 是隐藏的，提示要镜像到可见的输入框上。
+      const mirror = control.comboMirror;
+      if (mirror) {
+        mirror.classList.toggle("warn", Boolean(message));
+        mirror.title = message || "";
+      }
     };
 
     /**
@@ -3781,6 +3944,11 @@
         if (control.value !== value) control.value = value;
         setHint(control, "");
       });
+      // 从英文名 / 泰文名那两列联动过来时，可搜索下拉的显示文字也要跟着换。
+      const mirror = controls.provinceId?.comboMirror;
+      if (mirror && mirror !== document.activeElement) {
+        mirror.value = provinceLabel(province);
+      }
 
       refreshScript();
       scheduleFramingPreview();
@@ -3862,60 +4030,178 @@
         provinceLabel(province),
       )}</option>`;
 
-    /* PROVINCE_FILTER_OPTIONS_START */
+    /* PROVINCE_COMBO_SHARED_START */
     /**
-     * Rebuilds one row's 府 ID options from the local 77-province roster.
-     * Pure front-end: no request, no change to row data. The selected value and
-     * any id absent from the boundary data are always pinned, so filtering never
-     * leaves the select looking empty. An empty query restores the exact same
-     * full list/order as before the search box existed.
+     * 全页共用一个结果浮层（挂在 body 上，绕开表格容器的滚动裁剪），
+     * 同一时刻只有一行的下拉是打开的。
      */
-    const setProvinceOptions = (select, query) => {
-      const current = select.value;
-      const extraId = select.dataset.extraId || "";
-      const trimmed = String(query ?? "").trim();
-      const matches = trimmed
-        ? provinceRows.filter((province) => provinceFuzzyMatch(province, trimmed))
-        : provinceRows;
-      const idOptionHtml = (id) => {
-        const province = provinceById.get(id);
-        return province
-          ? provinceOptionHtml(province)
-          : `<option value="${escapeHtml(id)}">${escapeHtml(
-              id,
-            )}（边界数据里没有这个 id）</option>`;
-      };
+    let activeProvinceCombo = null;
+    const provinceComboMenu = document.createElement("div");
+    provinceComboMenu.className = "province-combo-menu";
+    provinceComboMenu.hidden = true;
+    provinceComboMenu.setAttribute("role", "listbox");
+    document.body.appendChild(provinceComboMenu);
 
-      if (!trimmed) {
-        select.innerHTML =
-          '<option value="">请选择府 ID</option>' +
-          provinceRows.map(provinceOptionHtml).join("") +
-          (extraId && !provinceById.has(extraId) ? idOptionHtml(extraId) : "");
-        select.value = current;
-        return matches;
-      }
-
-      const kept = new Set();
-      const pinned = [];
-      for (const id of [current, extraId]) {
-        if (!id || kept.has(id)) continue;
-        kept.add(id);
-        pinned.push(idOptionHtml(id));
-      }
-      select.innerHTML =
-        '<option value="">请选择府 ID</option>' +
-        pinned.join("") +
-        matches
-          .filter((province) => !kept.has(province.id))
-          .map(provinceOptionHtml)
-          .join("") +
-        (matches.length ? "" : '<option value="" disabled>没有匹配的府</option>');
-      select.value = current;
-      return matches;
+    const provinceDisplayValue = (select) => {
+      const province = provinceById.get(select.value);
+      return province ? provinceLabel(province) : select.value || "";
     };
-    /* PROVINCE_FILTER_OPTIONS_END */
 
-    /** 府 ID：有府列表时是「搜索框 + 真选择器」，没有时退回手输（不阻断录入）。 */
+    const closeProvinceCombo = () => {
+      if (!activeProvinceCombo) return;
+      const combo = activeProvinceCombo;
+      activeProvinceCombo = null;
+      provinceComboMenu.hidden = true;
+      combo.input.value = provinceDisplayValue(combo.select);
+      combo.input.placeholder = "点此搜索府 ID / 名称";
+      combo.input.setAttribute("aria-expanded", "false");
+    };
+
+    /* PROVINCE_COMBO_RENDER_START */
+    const renderComboMenu = (combo, query) => {
+      combo.matches = provinceComboMatches(provinceRows, query);
+      const selected = combo.matches.findIndex((p) => p.id === combo.select.value);
+      combo.activeIndex = selected >= 0 ? selected : (combo.matches.length ? 0 : -1);
+      provinceComboMenu.innerHTML =
+        '<div class="province-combo-item province-combo-clear" data-combo-clear="1">' +
+        "— 清空这一行 —</div>" +
+        (combo.matches.length
+          ? combo.matches
+              .map((province, i) => {
+                const zh = provinceZhLabel(province);
+                const zhHtml = zh
+                  ? `<span class="province-combo-zh">${escapeHtml(zh)}</span> · `
+                  : "";
+                return `<div class="province-combo-item${i === combo.activeIndex ? " active" : ""}${
+                  province.id === combo.select.value ? " selected" : ""
+                }" data-combo-index="${i}" role="option">${zhHtml}${escapeHtml(
+                  provinceLabel(province),
+                )}</div>`;
+              })
+              .join("")
+          : '<div class="province-combo-empty">没有匹配的府</div>');
+    };
+    /* PROVINCE_COMBO_RENDER_END */
+
+    const positionComboMenu = (combo) => {
+      const rect = combo.input.getBoundingClientRect();
+      const width = Math.max(rect.width, Math.min(320, window.innerWidth - 8));
+      provinceComboMenu.style.width = `${width}px`;
+      const height = provinceComboMenu.offsetHeight;
+      const below = window.innerHeight - rect.bottom;
+      const top =
+        below >= height + 6 || below >= rect.top
+          ? rect.bottom + 3
+          : rect.top - height - 3;
+      provinceComboMenu.style.left = `${Math.max(
+        4,
+        Math.min(rect.left, window.innerWidth - width - 4),
+      )}px`;
+      provinceComboMenu.style.top = `${Math.max(
+        4,
+        Math.min(top, window.innerHeight - height - 4),
+      )}px`;
+    };
+
+    const openProvinceCombo = (combo, initial = "") => {
+      if (activeProvinceCombo && activeProvinceCombo !== combo) {
+        closeProvinceCombo();
+      }
+      activeProvinceCombo = combo;
+      combo.input.value = initial;
+      combo.input.placeholder = "输入 ID / 英文名 / 泰文名筛选…";
+      combo.input.setAttribute("aria-expanded", "true");
+      renderComboMenu(combo, initial);
+      provinceComboMenu.hidden = false;
+      positionComboMenu(combo);
+    };
+
+    const moveComboHighlight = (combo, delta) => {
+      if (!combo.matches.length) return;
+      combo.activeIndex =
+        (combo.activeIndex + delta + combo.matches.length) % combo.matches.length;
+      provinceComboMenu
+        .querySelectorAll("[data-combo-index]")
+        .forEach((item, i) => item.classList.toggle("active", i === combo.activeIndex));
+      const active = provinceComboMenu.querySelector(".province-combo-item.active");
+      if (active) active.scrollIntoView({block: "nearest"});
+    };
+
+    const chooseProvinceCombo = (combo, province) => {
+      if (!province) return;
+      combo.select.value = province.id;
+      combo.select.dispatchEvent(new Event("change", {bubbles: true}));
+      closeProvinceCombo();
+    };
+
+    provinceComboMenu.addEventListener("pointerdown", (event) => {
+      const combo = activeProvinceCombo;
+      if (!combo) return;
+      const clear = event.target.closest("[data-combo-clear]");
+      const item = event.target.closest("[data-combo-index]");
+      if (!clear && !item) return;
+      // 阻止默认行为，输入焦点留在可搜索下拉上，浮层才不会被提前关掉。
+      event.preventDefault();
+      if (clear) {
+        combo.select.value = "";
+        combo.select.dispatchEvent(new Event("change", {bubbles: true}));
+        closeProvinceCombo();
+        return;
+      }
+      chooseProvinceCombo(combo, combo.matches[Number(item.dataset.comboIndex)]);
+    });
+
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (!activeProvinceCombo) return;
+        const combo = activeProvinceCombo;
+        if (
+          combo.input.contains(event.target) ||
+          provinceComboMenu.contains(event.target)
+        ) {
+          return;
+        }
+        closeProvinceCombo();
+      },
+      true,
+    );
+    /**
+     * 滚动只让固定定位的浮层跟着输入框重新定位，绝不因此收起。
+     * 旧写法是捕获阶段无条件 closeProvinceCombo：滚轮滚候选列表、
+     * ↑↓ 高亮项的 scrollIntoView、甚至修改 input.value 时输入框自身派发的
+     * scroll，都会把下拉关掉并把搜索词强制还原成当前选中府。
+     * 现在只有「输入框被滚出可视区」才收起，其余情况保持打开并重定位。
+     */
+    const repositionOpenCombo = (event) => {
+      const combo = activeProvinceCombo;
+      if (!combo || provinceComboMenu.hidden) return;
+      const target = event && event.target;
+      // 浮层内容滚动、输入框内文本滚动都不改变锚点位置，忽略即可。
+      if (
+        target === combo.input ||
+        target === provinceComboMenu ||
+        (target && provinceComboMenu.contains(target))
+      ) {
+        return;
+      }
+      const rect = combo.input.getBoundingClientRect();
+      if (
+        rect.bottom < 0 ||
+        rect.top > window.innerHeight ||
+        rect.right < 0 ||
+        rect.left > window.innerWidth
+      ) {
+        closeProvinceCombo();
+        return;
+      }
+      positionComboMenu(combo);
+    };
+    document.addEventListener("scroll", repositionOpenCombo, true);
+    window.addEventListener("resize", repositionOpenCombo);
+    /* PROVINCE_COMBO_SHARED_END */
+
+    /** 府 ID：一个「可搜索下拉」；府表没加载时退回手输（不阻断录入）。 */
     const buildProvinceIdControl = (ranking, index, controls) => {
       const current = String(ranking.provinceId ?? "").trim().toUpperCase();
 
@@ -3938,16 +4224,19 @@
       }
 
       const wrapper = document.createElement("div");
-      wrapper.className = "province-id-cell";
+      wrapper.className = "province-combo";
 
-      const filter = document.createElement("input");
-      filter.type = "text";
-      filter.className = "province-filter";
-      filter.placeholder = "搜府 ID / 名称";
-      filter.setAttribute("autocomplete", "off");
-      filter.title =
-        "输入 ID / 英文名 / 泰文名片段过滤下拉；Enter 选中唯一匹配，Esc 清空";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "province-combo-input";
+      input.placeholder = "点此搜索府 ID / 名称";
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-expanded", "false");
+      input.title =
+        "点开后输入中文名 / ID / 英文名 / 泰文名片段筛选；↑↓ 选择、Enter 确认、Esc 关闭";
 
+      // 隐藏的值载体：三列互通、名称核对、审计标记仍走原来的 select 链路。
       const select = document.createElement("select");
       select.className = "province-id";
       select.innerHTML =
@@ -3957,7 +4246,6 @@
       // An id that is not in the boundary data must stay visible (and stay
       // selectable) instead of being silently reset to the placeholder.
       if (current && !provinceById.has(current)) {
-        select.dataset.extraId = current;
         select.insertAdjacentHTML(
           "beforeend",
           `<option value="${escapeHtml(current)}">${escapeHtml(
@@ -3967,30 +4255,47 @@
       }
 
       select.value = current;
-      filter.addEventListener("input", () => {
-        const matches = setProvinceOptions(select, filter.value);
-        filter.title =
-          `ID / 英文名 / 泰文名片段过滤；${matches.length} 个匹配；` +
-          "Enter 选中唯一匹配，Esc 清空";
+      select.comboMirror = input;
+      input.value = provinceDisplayValue(select);
+
+      const combo = {input, select, index, matches: [], activeIndex: -1};
+      // 已经开着就别重新初始化，否则打字过程中一次多余的 focus 会清掉搜索词。
+      input.addEventListener("focus", () => {
+        if (activeProvinceCombo !== combo) openProvinceCombo(combo);
       });
-      filter.addEventListener("keydown", (event) => {
+      input.addEventListener("click", () => {
+        if (activeProvinceCombo !== combo) openProvinceCombo(combo);
+      });
+      input.addEventListener("input", () => {
+        const typed = input.value;
+        if (activeProvinceCombo !== combo) openProvinceCombo(combo, typed);
+        renderComboMenu(combo, typed);
+        positionComboMenu(combo);
+      });
+      input.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          filter.value = "";
-          setProvinceOptions(select, "");
+          closeProvinceCombo();
+          return;
+        }
+        if (event.key === "Tab") {
+          closeProvinceCombo();
+          return;
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          if (activeProvinceCombo !== combo) openProvinceCombo(combo);
+          moveComboHighlight(combo, event.key === "ArrowDown" ? 1 : -1);
           return;
         }
         if (event.key !== "Enter") return;
         event.preventDefault();
-        const matches = provinceRows.filter((province) =>
-          provinceFuzzyMatch(province, filter.value),
-        );
-        if (matches.length !== 1) {
-          select.focus();
-          return;
-        }
-        select.value = matches[0].id;
-        select.dispatchEvent(new Event("change", {bubbles: true}));
+        if (activeProvinceCombo !== combo) return;
+        const picked =
+          combo.matches.length === 1
+            ? combo.matches[0]
+            : combo.matches[combo.activeIndex];
+        chooseProvinceCombo(combo, picked);
       });
 
       select.addEventListener("change", () => {
@@ -4003,12 +4308,10 @@
           refreshScript();
           scheduleFramingPreview();
         }
-        // 选完复位过滤器：下一次找府仍从完整 77 项开始。
-        filter.value = "";
-        setProvinceOptions(select, "");
       });
 
-      wrapper.append(filter, select);
+      wrapper.append(input, select);
+      wrapper.comboInput = input;
       controls.provinceId = select;
       return wrapper;
     };
@@ -4072,8 +4375,11 @@
         const idCell = document.createElement("td");
         const idControl = buildProvinceIdControl(ranking, index, controls);
         idCell.append(idControl);
-        // 审计标记仍落在真正的 select 上（单元格现在包了一层搜索框容器）。
-        rowIdInputs.push({ index, input: controls.provinceId });
+        // 数据校验的红框要落在可见控件上；隐藏 select 只作值载体。
+        rowIdInputs.push({
+          index,
+          input: idControl.comboInput ?? controls.provinceId,
+        });
         tr.append(idCell);
 
         ["provinceEn", "provinceTh"].forEach((key) => {
